@@ -84,6 +84,57 @@ test("Dates are resolved from the caller's calendar day and exact numeric dates 
     assert.equal(parse(text).event, null, text);
 });
 
+test("Tonight uses the calendar's current date and defaults unqualified times to PM", () => {
+  for (const [text, start, minutes = 30] of [
+    ["Dinner tonight at 7", 1140],
+    ["Dinner tonight 7", 1140],
+    ["Dinner at 7:30 tonight", 1170],
+    ["Dinner tonight 7–9", 1140, 120],
+    ["Dinner tonight from 7 to 9:30", 1140, 150],
+    ["Dinner tonight at 12", 720],
+    ["Dinner tonight at 19:30", 1170],
+    ["Dinner tonight at 7am", 420],
+  ]) {
+    const result = parse(text, "2026-12-31");
+    assert.equal(result.issue, null, text);
+    assert.deepEqual(result.event, {
+      title: "Dinner",
+      date: "2026-12-31",
+      start,
+      minutes,
+      allDay: false,
+      repeat: "none",
+    });
+    assert.deepEqual(
+      result.tokens.map(({ kind }) => kind).sort(),
+      ["date", "time"],
+    );
+  }
+  assert.equal(parse("Dinner tonight").details.date, today);
+  assert.equal(parse("Dinner tonight").event, null);
+  assert.equal(parse("Dinner today at 7").event, null);
+  assert.equal(parse("What is on tonight at 7?").candidate, false);
+});
+
+test("Relative dates and day parts resolve together into date and time chips", () => {
+  for (const [text, date, start] of [
+    ["Review tomorrow morning at 6", "2026-11-16", 360],
+    ["Review tomorrow morning 6:30", "2026-11-16", 390],
+    ["Review tomorrow afternoon at 3", "2026-11-16", 900],
+    ["Review at 6 tomorrow evening", "2026-11-16", 1080],
+    ["Review this morning at 6", "2026-11-15", 360],
+    ["Review day after tomorrow morning at 6", "2026-11-17", 360],
+    ["Review tomorrow morning at 6pm", "2026-11-16", 1080],
+  ]) {
+    const result = parse(text, "2026-11-15");
+    assert.equal(result.event?.date, date, text);
+    assert.equal(result.event?.start, start, text);
+    assert.equal(result.event?.title, "Review", text);
+    assert.equal(result.tokens.length, 2, text);
+  }
+  assert.equal(parse("Review tomorrow morning").event, null);
+});
+
 test("Explicit clock ranges, durations, repeats and all-day events become one bounded event", () => {
   assert.equal(parse("Review tomorrow at 12am").event.start, 0);
   assert.equal(parse("Review tomorrow at 12pm").event.start, 720);
@@ -147,6 +198,63 @@ test("Incomplete, ambiguous and invalid event-like input stays in the composer",
   }
   assert.equal(parse("Lunch tomorrow").details.date, "2026-10-29");
   assert.equal(parse("Lunch at 2pm").details.start, 840);
+});
+
+test("Weekly volunteering accepts a Wednesday typo and previews the inferred afternoon finish", () => {
+  const result = parse(
+    "i need to volunteering on every wendesday from 11:00 to 5:30",
+    "2026-11-15",
+  );
+  assert.deepEqual(result.event, {
+    title: "volunteering",
+    date: "2026-11-18",
+    start: 660,
+    minutes: 390,
+    allDay: false,
+    repeat: "weekly",
+  });
+  assert.equal(result.tokens[0].text, "on every wendesday");
+  assert.equal(result.tokens[1].range.end, 1050);
+  assert.equal(parse("Volunteering tomorrow from 11:00 to 05:30").event, null);
+  assert.equal(parse("Volunteering tomorrow from 11:00 to 5:30am").event, null);
+  assert.equal(parse("Volunteering tomorrow from 23:00 to 5:30").event, null);
+  assert.equal(parse("Volunteering tomorrow from 4:00 to 5:30").event.minutes, 90);
+});
+
+test("A range keeps exact raw spans for its two visible time tags", () => {
+  for (const [raw, start, gap, end, endMinute] of [
+    ["from 11:00 to 15:30", "from 11:00", " to ", "15:30", 930],
+    ["11:00–5:30", "11:00", "–", "5:30", 1050],
+    ["from 11:00 am until 3:30 pm", "from 11:00 am", " until ", "3:30 pm", 930],
+  ]) {
+    const text = `Volunteering tomorrow ${raw}`;
+    const token = parse(text).tokens.find((token) => token.kind === "time");
+    assert.equal(text.slice(token.start, token.range.startEnd), start);
+    assert.equal(text.slice(token.range.startEnd, token.range.endStart), gap);
+    assert.equal(text.slice(token.range.endStart, token.end), end);
+    assert.equal(token.range.start, 660);
+    assert.equal(token.range.end, endMinute);
+  }
+});
+
+test("A known range start stays tagged while the end is incomplete or invalid", () => {
+  for (const end of ["", "1", "1:", "15:", "15:3", "1pm", "15:30p"]) {
+    const text = `appointment tomorrow from 2pm to ${end}`;
+    const result = parse(text);
+    assert.equal(result.event, null, text);
+    assert.ok(result.issue, text);
+    const time = result.tokens.find((token) => token.kind === "time");
+    assert.equal(text.slice(time.start, time.range.startEnd), "from 2pm", text);
+    assert.equal(time.range.start, 840, text);
+    assert.equal(time.range.end, null, text);
+  }
+
+  for (const start of ["2pm", "14:00"]) {
+    const result = parse(`appointment tomorrow from ${start} to 3:30pm`);
+    assert.equal(result.event.start, 840);
+    assert.equal(result.event.minutes, 90);
+    assert.equal(result.tokens.find((token) => token.kind === "time").range.end, 930);
+  }
 });
 
 test("Calendar questions, management commands and to-do scheduling cannot create new events", () => {

@@ -36,3 +36,34 @@ test("The expanded goal palette round-trips backups while preserving legacy colo
   invalid.goals[0].color = "unknown";
   assert.throws(() => c.validateBackup(invalid, today), /invalid goal/);
 });
+
+test("New goals and calendars claim a free colour, including colours used by hidden and Later goals", () => {
+  const today = "2026-10-17";
+  const plan = {
+    goalName: "New project",
+    kind: "project",
+    perWeek: null,
+    clarification: null,
+    tasks: [{ title: "Start", minutes: 15, dependsOn: [] }],
+  };
+  const event = { title: "Appointment", date: today, start: 540, minutes: 30 };
+  const before = c.editPersonalCalendar(c.seed(today), "Personal", "slate");
+  let state = c.toggleGoalVisibility(before, "portfolio");
+  state = c.approvePlan(state, plan, { today, later: true });
+  assert.equal(state.goals.at(-1).color, "rose");
+  state = c.approvePlan(state, plan, { today });
+  assert.equal(state.goals.at(-1).color, "clay");
+  assert.throws(() => c.approvePlan(state, plan, { today }), /All colours are in use/);
+  assert.throws(() => c.approvePlan(state, plan, { today, later: true }), /All colours are in use/);
+  assert.doesNotThrow(() => c.createEvent(state, event, today));
+
+  const withoutCalendar = c.deletePersonalCalendar(state);
+  const slateGoal = c.approvePlan(withoutCalendar, plan, { today, later: true });
+  assert.equal(slateGoal.goals.at(-1).color, "slate");
+  assert.throws(() => c.createEvent(slateGoal, event, today), /All colours are in use/);
+  assert.equal(c.personalCalendarFor(slateGoal), null);
+  const freed = c.deleteGoal(slateGoal, "move", today);
+  const recreated = c.createEvent(freed, event, today);
+  assert.equal(c.personalCalendarFor(recreated).color, "teal");
+  assert.deepEqual(recreated.goals, freed.goals);
+});

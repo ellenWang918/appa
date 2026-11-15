@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { MiniCalendar, MonthCalendar } from "./CalendarViews";
 import { CalendarTimeline } from "./CalendarTimeline";
+import { GoalStepCheckbox } from "./GoalStepCheckbox";
 import { YearCalendar } from "./YearCalendar";
 import { ResizableDayPanels } from "./ResizableDayPanels";
 import { useHolidayCalendar } from "./useHolidayCalendar";
@@ -376,11 +377,17 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
       .reduce((sum, slot) => sum + slot.duration, 0);
   const goal = state.goals.find((item) => item.id === goalId);
   const cardTask = selectedTask ? cal.taskFor(state, selectedTask) : undefined;
-  const complete = (task: Task) =>
-    change(
-      (previous) => cal.completeTask(previous, task.id, today),
-      "Progress saved.",
+  function toggleTaskCompletion(task: Task) {
+    const reopening = task.status === "done";
+    guard.request(() =>
+      change(
+        (previous) => reopening
+          ? cal.reopenTask(previous, task.id)
+          : cal.completeTask(previous, task.id, todayRef.current),
+        reopening ? t("Marked as incomplete.") : t("Progress saved."),
+      ),
     );
+  }
   function openModal(next: Exclude<typeof modal, null>) {
     guard.request(() => {
       setEventDraft(null);
@@ -571,6 +578,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
   }
   const goalNavigation = {
     state,
+    onCreateGoal: () => openModal("planner"),
     onGoal: (id: string) => {
       setGoalId(id);
       openModal("goal");
@@ -915,6 +923,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   onDate={selectDate}
                   onSlot={openSlot}
                   onMove={moveCard}
+                  onToggleTaskCompletion={toggleTaskCompletion}
                   draggedTodo={draggedTodo}
                   onScheduleTodo={scheduleTodo}
                   onCreate={openEvent}
@@ -937,6 +946,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                     })
                   }
                   onSlot={openSlot}
+                  onToggleTaskCompletion={toggleTaskCompletion}
                   onCreate={openEvent}
                   draggedTodo={draggedTodo}
                   onScheduleTodo={scheduleTodo}
@@ -1024,6 +1034,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                         onDate={selectDate}
                         onSlot={openSlot}
                         onMove={moveCard}
+                        onToggleTaskCompletion={toggleTaskCompletion}
                         draggedTodo={draggedTodo}
                         onScheduleTodo={scheduleTodo}
                         onCreate={openEvent}
@@ -1054,7 +1065,10 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                               (item) => item.id === selectedTask,
                             );
                             return (
-                              <li key={slot.id}>
+                              <li
+                                key={slot.id}
+                                className={task.goalId ? "agenda-goal-step" : undefined}
+                              >
                                 <button
                                   data-goal-color={cal.slotGoalColor(
                                     state,
@@ -1099,7 +1113,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                                         : ""}
                                     </p>
                                   </div>
-                                  {slot.done ? (
+                                  {task.goalId ? null : slot.done ? (
                                     <CheckCircle
                                       size={18}
                                       aria-label={t("Completed")}
@@ -1113,6 +1127,15 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                                     <ArrowRight size={18} />
                                   )}
                                 </button>
+                                {task.goalId && (
+                                  <GoalStepCheckbox
+                                    state={state}
+                                    task={task}
+                                    today={today}
+                                    slot={slot}
+                                    onToggle={toggleTaskCompletion}
+                                  />
+                                )}
                               </li>
                             );
                           })}
@@ -1239,14 +1262,87 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
               setSelectedTask(cardTask.id);
               setDetailsOpen(true);
             }}
-            onComplete={() => complete(cardTask)}
+            onToggleCompletion={() => toggleTaskCompletion(cardTask)}
+            onCopy={(text) => {
+              void (async () => {
+                try {
+                  await navigator.clipboard.writeText(text);
+                  setError("");
+                  setNotice(t("Details copied."));
+                } catch {
+                  setError(t("Could not copy details."));
+                }
+              })();
+            }}
+            onDuplicate={() => {
+              if (cardTask.goalId === null) {
+                openEvent(
+                  cardTask.date,
+                  cardTask.start,
+                  taskAnchor ?? undefined,
+                  !!cardTask.allDay,
+                );
+                setEventDraft((draft) =>
+                  draft && { ...draft, title: cardTask.title, minutes: cardTask.minutes },
+                );
+                return;
+              }
+              try {
+                const next = cal.duplicateGoalStep(
+                  latestState.current,
+                  cardTask.id,
+                  todayRef.current,
+                );
+                const duplicate = next.tasks[next.tasks.length - 1];
+                setState(next);
+                selectDate(duplicate.date);
+                setTaskAnchor(null);
+                setSelectedTask(duplicate.id);
+                if (view === "month" || view === "year") setView("day");
+                pendingEventReveal.current = {
+                  id: duplicate.id,
+                  start: duplicate.start,
+                  allDay: false,
+                };
+                setEventRevealRequest((request) => request + 1);
+                setError("");
+                setNotice(t("Step duplicated."));
+              } catch (caught) {
+                setError(errorMessage(caught));
+              }
+            }}
+            onRemoveDate={() => {
+              try {
+                setState(cal.unscheduleEvent(latestState.current, cardTask.id));
+                setTodoPanelOpen(true);
+                setDetailsOpen(false);
+                setSelectedTask(null);
+                setError("");
+                setNotice(t("Moved to To do list."));
+              } catch (caught) {
+                setError(errorMessage(caught));
+              }
+            }}
             onRemove={() => {
-              change(
-                (previous) => cal.removeEvent(previous, cardTask.id),
-                t("Event deleted."),
-              );
-              setDetailsOpen(false);
-              setSelectedTask(null);
+              try {
+                setState(
+                  cardTask.goalId === null
+                    ? cal.removeEvent(latestState.current, cardTask.id)
+                    : cal.removeGoalStep(latestState.current, cardTask.id, todayRef.current),
+                );
+                setDetailsOpen(false);
+                setSelectedTask(null);
+                setError("");
+                setNotice(
+                  cardTask.goalId === null
+                    ? t("Event deleted.")
+                    : cardTask.activityId
+                      ? t("Step skipped.")
+                      : t("Step deleted."),
+                );
+              } catch (caught) {
+                setError(errorMessage(caught));
+              }
             }}
             onTask={(task) =>
               guard.request(() => {
@@ -1426,6 +1522,8 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             key={goal.id}
             goal={goal}
             state={state}
+            today={today}
+            onToggleTaskCompletion={toggleTaskCompletion}
             onClose={() => guard.request(() => setModal(null))}
             onDelete={() => {
               setState(cal.deleteGoal(state, goal.id, today));

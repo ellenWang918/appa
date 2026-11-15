@@ -74,6 +74,25 @@ test("Completing an alternative keeps unchosen project work pending", () => {
     c.addDays(today, 1),
   );
 });
+test("A saved completion can be reopened without changing shared choices or other tasks", () => {
+  const original = c.seed(today);
+  const completed = c.completeTask(
+    c.selectChoice(original, today, "move-slot", "walk"),
+    "walk",
+    today,
+  );
+  const saved = c.validateBackup(completed, today);
+  const reopened = c.reopenTask(saved, "walk");
+  assert.equal(reopened.tasks.find((task) => task.id === "walk").status, "pending");
+  assert.deepEqual(reopened.choices, saved.choices);
+  assert.deepEqual(
+    reopened.tasks.filter((task) => task.id !== "walk"),
+    saved.tasks.filter((task) => task.id !== "walk"),
+  );
+  assert.deepEqual(c.validateBackup(reopened, today).tasks, reopened.tasks);
+  assert.deepEqual(c.undoChange(reopened).tasks, saved.tasks);
+  assert.throws(() => c.reopenTask(reopened, "walk"), /Only completed tasks/);
+});
 test("Prerequisites and future dates prevent completion", () => {
   const state = c.seed(today);
   assert.throws(() => c.completeTask(state, "draft", today), /not actionable/);
@@ -456,8 +475,11 @@ test("Secret comparison rejects differing byte lengths without throwing", () => 
 });
 test("Calendars beyond former lifetime limits survive reload and reversible import", () => {
   let state = c.blank(today);
-  for (let i = 0; i < 101; i++)
-    state = c.approvePlan(state, plan, { today, later: true });
+  const legacyGoal = c.approvePlan(state, plan, { today, later: true }).goals[0];
+  state.goals = Array.from({ length: 101 }, (_, i) => ({
+    ...legacyGoal,
+    id: `legacy-goal-${i}`,
+  }));
   let restored = c.validateBackup(JSON.parse(JSON.stringify(state)), today);
   assert.equal(restored.goals.length, 101);
   assert.deepEqual(

@@ -15,8 +15,7 @@ import { useActionGuard } from "./ActionGuard";
 import { IconButton } from "./ui";
 import { errorMessage } from "./errors";
 import { flushCalendar, storageScope } from "./calendarStorage";
-import { assistantChatHistory } from "./planningChat";
-import { parseEventInput } from "./eventComposer";
+import { assistantChatHistory, parseChatComposerInput } from "./planningChat";
 import { InlineEventInput } from "./InlineEventInput";
 import type { ComposerInputHandle } from "./InlineEventInput";
 import { localDate, clockTime } from "./calendar";
@@ -58,7 +57,9 @@ export function FloatingChat({
   const composerErrorId = useId();
   const composerHintId = useId();
   const [composerError, setComposerError] = useState("");
-  const inputEvent = parseEventInput(input, localDate(state.settings.timezone));
+  const today = localDate(state.settings.timezone);
+  const awaitingClarification = active && result?.kind === "clarify";
+  const inputEvent = parseChatComposerInput(input, today, awaitingClarification);
   useEffect(() => {
     if (!active) return;
     const outside = (event: PointerEvent) => {
@@ -546,8 +547,8 @@ export function FloatingChat({
             setInput(text);
             setComposerError("");
             if (
-              parseEventInput(text, localDate(state.settings.timezone))
-                .candidate
+              !awaitingClarification &&
+              parseChatComposerInput(text, today, false).candidate
             )
               setActive(false);
           }}

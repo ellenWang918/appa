@@ -5,6 +5,7 @@ export interface EventInputToken {
   start: number;
   end: number;
   text: string;
+  range?: { startEnd: number; endStart: number; start: number; end: number | null };
 }
 
 export interface EventInputParse {
@@ -38,8 +39,9 @@ const MONTHS = [
 const MONTH_WORD =
   "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const WEDNESDAY_TYPOS = ["wendesday", "wednsday", "wensday"];
 const WEEKDAY_WORD =
-  "(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)";
+  `(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|${WEDNESDAY_TYPOS.join("|")}|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)`;
 const CLOCK_WORD =
   "(?:\\d{1,2}(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?|noon|midnight)";
 
@@ -83,6 +85,7 @@ function clockValue(
   raw: string,
   inheritedMeridiem?: string,
   end = false,
+  defaultMeridiem?: "am" | "pm",
 ): number | null {
   const value = raw.trim().toLowerCase().replaceAll(".", "");
   if (value === "noon") return 720;
@@ -91,7 +94,9 @@ function clockValue(
   if (!match) return null;
   const hour = Number(match[1]);
   const minute = Number(match[2] ?? 0);
-  const meridiem = match[3] ?? inheritedMeridiem;
+  const meridiem =
+    match[3] ??
+    (hour >= 1 && hour <= 12 ? inheritedMeridiem ?? defaultMeridiem : undefined);
   if (minute > 59) return null;
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
@@ -108,13 +113,19 @@ function meridiem(raw: string) {
   return /(am|pm)\s*$/i.exec(raw.replaceAll(".", ""))?.[1].toLowerCase();
 }
 
+export function dateMeridiem(raw: string): "am" | "pm" | undefined {
+  if (/\bmorning$/i.test(raw)) return "am";
+  if (/\b(?:afternoon|evening|tonight)$/i.test(raw)) return "pm";
+  return undefined;
+}
+
 function eventTitle(text: string, tokens: readonly EventInputToken[]) {
   let title = text;
   for (const item of [...tokens].sort((a, b) => b.start - a.start))
     title = title.slice(0, item.start) + " " + title.slice(item.end);
   title = title
     .replace(
-      /^\s*(?:(?:can|could|would)\s+you\s+|(?:i(?:'d| would)\s+like\s+to\s+)|please\s+)*/i,
+      /^\s*(?:(?:can|could|would)\s+you\s+|i\s+(?:need|want)\s+to\s+|i(?:'d| would)\s+like\s+to\s+|please\s+)*/i,
       "",
     )
     .replace(/^(?:add|create|schedule|book|arrange|set up|put)\s+/i, "")
@@ -262,16 +273,16 @@ export function parseEventInput(text: string, today: string): EventInputParse {
   );
   collect(
     "date",
-    /\b(?:on\s+)?(day after tomorrow|today|tomorrow)\b/gi,
+    /\b(?:on\s+)?(?:(day after tomorrow|today|tomorrow)(?:\s+(?:morning|afternoon|evening))?|tonight|this\s+(?:morning|afternoon|evening))\b/gi,
     dates,
     (m) => ({
       value: shiftDate(
         today,
-        m[1].toLowerCase() === "today"
-          ? 0
-          : m[1].toLowerCase() === "tomorrow"
+        m[1]?.toLowerCase() === "day after tomorrow"
+          ? 2
+          : m[1]?.toLowerCase() === "tomorrow"
             ? 1
-            : 2,
+            : 0,
       ),
     }),
   );
@@ -283,7 +294,10 @@ export function parseEventInput(text: string, today: string): EventInputParse {
     ),
     dates,
     (m) => {
-      const weekday = WEEKDAYS.indexOf(m[2].toLowerCase().slice(0, 3));
+      const name = m[2].toLowerCase();
+      const weekday = WEEKDAYS.indexOf(
+        WEDNESDAY_TYPOS.includes(name) ? "wed" : name.slice(0, 3),
+      );
       let days = (weekday - new Date(`${today}T12:00:00Z`).getUTCDay() + 7) % 7;
       if (!days && m[1]?.toLowerCase() !== "this") days = 7;
       if (m[1]?.toLowerCase() === "every") details.repeat = "weekly";
@@ -331,23 +345,61 @@ export function parseEventInput(text: string, today: string): EventInputParse {
   );
 
   // Ranges are collected first so a single time token owns both endpoints.
+  const dayPart = dates.find(({ token }) => dateMeridiem(token.text))?.token;
+  const defaultMeridiem = dayPart && dateMeridiem(dayPart.text);
+  const rangeEndWord = String.raw`${CLOCK_WORD}|\d{1,2}:\d?|\d{1,2}(?::\d{2})?\s*[ap]|(?=$)`;
   const rangePattern = new RegExp(
-    `(?<!:)\\b(?:(at|from)\\s+)?(${CLOCK_WORD})\\s*(?:[-–—]|to|until)\\s*(${CLOCK_WORD})(?![\\w:])`,
+    `(?<!:)\\b((?:at|from)\\s+)?(${CLOCK_WORD})\\s*(?:[-–—]|\\b(?:to|until)\\b)\\s*(${rangeEndWord})(?![\\w:])`,
     "gi",
   );
   for (const match of text.matchAll(rangePattern)) {
     const span = token("time", match);
-    if (!free(span) || (!match[1] && !/[:a-z]/i.test(match[2] + match[3])))
+    const afterDayPart =
+      dayPart &&
+      dayPart.end <= span.start &&
+      !text.slice(dayPart.end, span.start).trim();
+    if (
+      !free(span) ||
+      (!match[1] && !/[:a-z]/i.test(match[2] + match[3]) && !afterDayPart)
+    )
       continue;
-    const from = clockValue(match[2], meridiem(match[3]));
-    const to = clockValue(match[3], meridiem(match[2]), true);
-    const end = to === 0 && from !== null && from > 0 ? 1440 : to;
+    const from = clockValue(
+      match[2],
+      meridiem(match[3]),
+      false,
+      defaultMeridiem,
+    );
+    const to = clockValue(match[3], meridiem(match[2]), true, defaultMeridiem);
+    let end = to === 0 && from !== null && from > 0 ? 1440 : to;
+    // An unmarked short-form end can describe an afternoon finish after a morning start.
+    if (
+      from !== null &&
+      from <= 720 &&
+      to !== null &&
+      to < from &&
+      !defaultMeridiem &&
+      /^(?:[1-9]|1[01]):\d{2}$/.test(match[3].trim())
+    ) {
+      end = to + 720;
+    }
     const minutes = from !== null && end !== null ? end - from : null;
+    const validRange = minutes !== null && minutes >= 5;
+    if (from !== null) {
+      const endStart = span.end - match[3].length;
+      const startEnd =
+        span.start + (match[1]?.length ?? 0) + match[2].trimEnd().length;
+      span.range = {
+        startEnd,
+        endStart,
+        start: from,
+        end: validRange ? end : null,
+      };
+    }
     const part: Part<{ start: number; minutes?: number }> = {
       token: span,
       value:
-        from !== null && minutes !== null && minutes >= 5
-          ? { start: from, minutes }
+        from !== null
+          ? { start: from, ...(validRange ? { minutes } : {}) }
           : null,
       ...(from === null || to === null
         ? { issue: "Use an exact time, such as 09:00 or 2 pm." }
@@ -368,21 +420,29 @@ export function parseEventInput(text: string, today: string): EventInputParse {
     times,
     (m) => {
       const raw = m[0].replace(/^(?:at|from)\s+/i, "");
-      const start = clockValue(raw);
+      const start = clockValue(raw, undefined, false, defaultMeridiem);
       return start === null
         ? { value: null, issue: "Use a valid time, such as 09:00 or 2 pm." }
         : { value: { start } };
     },
   );
-  collect("time", /\b(?:at|from)\s+(\d{1,2})(?![\w:])/gi, times, (m) => {
-    const start = clockValue(m[1]);
-    return start === null
-      ? {
-          value: null,
-          issue: "Add am or pm, or use a 24-hour time such as 14:00.",
-        }
-      : { value: { start } };
-  });
+  const bareClockPrefix = dayPart
+    ? String.raw`(?:\b(?:at|from)\s+|(?<=\b(?:tonight|morning|afternoon|evening)\s+))`
+    : String.raw`\b(?:at|from)\s+`;
+  collect(
+    "time",
+    new RegExp(`${bareClockPrefix}(\\d{1,2})(?![\\w:])`, "gi"),
+    times,
+    (m) => {
+      const start = clockValue(m[1], undefined, false, defaultMeridiem);
+      return start === null
+        ? {
+            value: null,
+            issue: "Add am or pm, or use a 24-hour time such as 14:00.",
+          }
+        : { value: { start } };
+    },
+  );
 
   const candidate =
     allParts.length > 0 ||

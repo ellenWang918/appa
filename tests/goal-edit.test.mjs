@@ -4,6 +4,24 @@ import * as c from "../dist/runtime/src/calendar.js";
 
 const today = "2026-10-16";
 
+test("The card can duplicate project steps and skip recurring steps without rewriting a series", () => {
+  const state = c.seed(today);
+  const duplicateState = c.duplicateGoalStep(state, "outline", today);
+  const duplicate = duplicateState.tasks.at(-1);
+  assert.notEqual(duplicate.id, "outline");
+  assert.equal(duplicate.goalId, "portfolio");
+  assert.equal(duplicate.title, state.tasks[0].title);
+  assert.deepEqual(duplicateState.tasks.slice(0, -1), state.tasks);
+  const removed = c.removeGoalStep(duplicateState, "outline", today);
+  assert.ok(!removed.tasks.some((task) => task.id === "outline" || task.dependsOn.includes("outline")));
+  assert.deepEqual(c.undoChange(removed).tasks, duplicateState.tasks);
+
+  const skipped = c.removeGoalStep(state, "stretch", today);
+  assert.equal(skipped.tasks.find((task) => task.id === "stretch").status, "skipped");
+  assert.deepEqual(skipped.goals, state.goals);
+  assert.equal(c.extendRecurrences(skipped, today).tasks.filter((task) => task.activityId === "move" && task.occurrenceKey === today && task.status === "pending").length, 0);
+});
+
 test("Goal colour changes preserve schedules, persist in backups and support Undo", () => {
   for (const goalId of ["portfolio", "move"]) {
     const state = c.seed(today);

@@ -754,23 +754,33 @@ test("Calendar assistant grounds history answers in SQLite instead of model-inve
   session.setAssistantIntent(
     assistantIntent("event", {
       event: {
-        title: "Next haircut",
+        title: "Check peace lily",
         date: c.addDays(today, 2),
         start: 600,
         minutes: 30,
         allDay: false,
-        repeat: "none",
+        repeat: "weekly",
       },
     }),
   );
   const event = await (
     await session.api("assistant", {
       scope: "main",
-      message: "Add a haircut",
-      messages: [],
+      message: "Weekly on Sunday at 10 am",
+      messages: [
+        { role: "user", text: "Help me take care for my peace lilly" },
+        { role: "assistant", text: "When should your plant-care reminder repeat?" },
+      ],
     })
   ).json();
-  assert.equal(event.event.title, "Next haircut");
+  assert.equal(event.kind, "event");
+  assert.equal(event.event.title, "Check peace lily");
+  assert.equal(event.event.repeat, "weekly");
+  assert.equal(event.plan, undefined);
+  assert.match(
+    session.assistantRequests.at(-1).instructions,
+    /Routine upkeep.*belongs in the personal calendar as a repeating event/,
+  );
   assert.equal(
     (
       await (

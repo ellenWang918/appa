@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Plus } from "@phosphor-icons/react";
 import type { Goal, GoalColor } from "./types";
 import { CalendarSection } from "./CalendarSection";
 import type { CalendarSectionProps } from "./CalendarSection";
@@ -33,6 +34,7 @@ function GoalLinks({
 }
 export function GoalNavigation({
   layout,
+  onCreateGoal,
   onGoal,
   onToggleGoal,
   onSaveGoal,
@@ -40,6 +42,7 @@ export function GoalNavigation({
   ...calendar
 }: CalendarSectionProps & {
   layout: "rail" | "dialog";
+  onCreateGoal: () => void;
   onGoal: (id: string) => void;
   onToggleGoal: (id: string) => void;
   onSaveGoal: (id: string, name: string, color: GoalColor) => void;
@@ -110,6 +113,21 @@ export function GoalNavigation({
   const laterLinks = (
     <GoalLinks goals={later} muted dim={layout === "rail"} onGoal={openGoal} />
   );
+  const createGoalButton = (
+    <button
+      type="button"
+      className="goal-link create-goal-link"
+      onClick={() =>
+        guard.request(() => {
+          setEditingId(null);
+          onCreateGoal();
+        })
+      }
+    >
+      <Plus size={15} aria-hidden="true" />
+      <span>{t("Create new goals")}</span>
+    </button>
+  );
   return (
     <>
       <CalendarSection
@@ -122,12 +140,8 @@ export function GoalNavigation({
         <>
           <div className="goal-group">
             <h2>{t("Active goals")}</h2>
-            {!active.length && (
-              <p className="muted small">
-                {t("Activate a saved goal or plan a new one.")}
-              </p>
-            )}
             {links}
+            {createGoalButton}
           </div>
           {!!later.length && (
             <div className="goal-group later">
@@ -140,6 +154,7 @@ export function GoalNavigation({
         <>
           <h3>{t("Active goals")}</h3>
           {links}
+          {createGoalButton}
           <h3 className="later-heading">{t("Later")}</h3>
           {later.length ? (
             laterLinks

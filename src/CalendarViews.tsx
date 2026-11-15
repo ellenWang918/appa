@@ -1,7 +1,7 @@
 import { IconButton } from "./ui";
 import { useInterfaceText } from "./InterfaceLanguage";
 import { EventReservation } from "./EventReservation";
-import type { EventDraft, Todo } from "./types";
+import type { EventDraft, Task, Todo } from "./types";
 import { CaretLeft, CaretRight, Check } from "@phosphor-icons/react";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
@@ -9,6 +9,7 @@ import * as cal from "./calendar";
 import type { CalendarState, HolidayLookup, Settings, Slot } from "./types";
 import { holidayLabel } from "./holidayDates";
 import { useCalendarQueries } from "./useCalendarQueries";
+import { GoalStepCheckbox } from "./GoalStepCheckbox";
 
 export type { CalendarView } from "./types";
 import {
@@ -140,6 +141,7 @@ export function MonthCalendar({
   holidays,
   onSelect,
   onSlot,
+  onToggleTaskCompletion,
   onCreate,
   draft,
   onDraftAnchor,
@@ -155,6 +157,7 @@ export function MonthCalendar({
   holidays: HolidayLookup;
   onSelect: (date: string) => void;
   onSlot: (slot: Slot, anchor: HTMLElement) => void;
+  onToggleTaskCompletion: (task: Task) => void;
   onCreate: (date: string, start?: number, trigger?: HTMLElement) => void;
   draft: EventDraft | null;
   onDraftAnchor: (element: HTMLElement | null) => void;
@@ -407,29 +410,49 @@ export function MonthCalendar({
                             {holidayLabel(holiday)}
                           </p>
                         ))}
-                        {slots.slice(0, 3).map((slot) => (
-                          <button
-                            data-goal-color={cal.slotGoalColor(state, slot)}
-                            className={`month-task ${slot.done ? "done" : ""}`}
-                            key={slot.id}
-                            onClick={(event) =>
-                              onSlot(slot, event.currentTarget)
-                            }
-                            title={(slot.chosen || slot.tasks[0]).title}
-                          >
-                            {slot.done && <Check size={10} />}
-                            <span>
-                              {slot.tasks.length > 1 && !slot.chosen
-                                ? t("Choose one")
-                                : (slot.chosen || slot.tasks[0]).title}
-                            </span>
-                            <small>
-                              {slot.tasks[0].allDay
-                                ? t("All day")
-                                : cal.clockTime(slot.start)}
-                            </small>
-                          </button>
-                        ))}
+                        {slots.slice(0, 3).map((slot) => {
+                          const task = slot.chosen || slot.tasks[0];
+                          return (
+                            <div
+                              className={
+                                task.goalId ? "month-goal-step" : undefined
+                              }
+                              key={slot.id}
+                            >
+                              <button
+                                data-goal-color={cal.slotGoalColor(state, slot)}
+                                className={`month-task ${slot.done ? "done" : ""}`}
+                                onClick={(event) =>
+                                  onSlot(slot, event.currentTarget)
+                                }
+                                title={task.title}
+                              >
+                                {slot.done && !task.goalId && (
+                                  <Check size={10} />
+                                )}
+                                <span>
+                                  {slot.tasks.length > 1 && !slot.chosen
+                                    ? t("Choose one")
+                                    : task.title}
+                                </span>
+                                <small>
+                                  {slot.tasks[0].allDay
+                                    ? t("All day")
+                                    : cal.clockTime(slot.start)}
+                                </small>
+                              </button>
+                              {task.goalId && (
+                                <GoalStepCheckbox
+                                  state={state}
+                                  task={task}
+                                  today={today}
+                                  slot={slot}
+                                  onToggle={onToggleTaskCompletion}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
                         {draft?.date === date &&
                           !draft.unscheduled &&
                           monthStart(date) === visibleMonth && (

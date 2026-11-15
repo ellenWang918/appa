@@ -46,6 +46,18 @@ export function personalCalendarFor(state: CalendarState) {
     ? { name: "Personal tasks", color: "slate" as GoalColor, visible: true }
     : state.personalCalendar;
 }
+function unusedGroupColour(state: CalendarState, preferred?: GoalColor) {
+  const used = new Set(state.goals.map((goal) => goal.color));
+  const personal = personalCalendarFor(state);
+  if (personal) used.add(personal.color);
+  if (preferred && !used.has(preferred)) return preferred;
+  const colour = COLORS.find((candidate) => !used.has(candidate));
+  if (!colour)
+    throw new Error(
+      "All colours are in use. Free a colour before creating another goal or calendar.",
+    );
+  return colour;
+}
 export function editPersonalCalendar(
   state: CalendarState,
   name: string,
@@ -877,7 +889,7 @@ export function createEvent(
   if (!personalCalendarFor(next))
     next.personalCalendar = {
       name: "Personal tasks",
-      color: "slate",
+      color: unusedGroupColour(state, "slate"),
       visible: true,
     };
   const task: Task = {
@@ -913,6 +925,75 @@ export function removeEvent(state: CalendarState, eventId: string) {
     series.excludedDates.push(event.eventOccurrenceDate);
   delete next.choices[`${event.date}/${event.slotId}`];
   return commit(state, next, "Event deleted");
+}
+export function unscheduleEvent(state: CalendarState, eventId: string) {
+  const event = taskFor(state, eventId);
+  if (!event || event.goalId !== null)
+    throw new Error("This event is no longer available.");
+  const next = removeEvent(state, eventId);
+  next.todos = [
+    ...(next.todos ?? []),
+    {
+      id: event.id,
+      title: event.title,
+      minutes: event.allDay ? 30 : event.minutes,
+      done: event.status === "done",
+    },
+  ];
+  return commit(state, next, "Event moved to To do list");
+}
+
+export function duplicateGoalStep(
+  state: CalendarState,
+  taskId: string,
+  today = localDate(state.settings.timezone),
+) {
+  const task = state.tasks.find((item) => item.id === taskId);
+  const goal = task && goalFor(state, task);
+  if (!task || goal?.status !== "active" || goal.recurrence)
+    throw new Error("Only project steps can be duplicated.");
+  const next = copy(state);
+  const duplicate: Task = { ...copy(task), id: id(), status: "pending" };
+  const afterPrerequisites = task.dependsOn
+    .map((key) => taskFor(state, key))
+    .flatMap((item) =>
+      item && item.status !== "done" ? [addDays(item.date, 1)] : [],
+    );
+  const firstDate = [today, task.date, ...afterPrerequisites].sort().at(-1)!;
+  place(
+    next,
+    duplicate,
+    firstDate,
+    firstDate === task.date ? { earliest: task.start + task.minutes } : {},
+  );
+  next.tasks.push(duplicate);
+  validateBackup(next, today);
+  return commit(state, next, "Step duplicated");
+}
+
+export function removeGoalStep(
+  state: CalendarState,
+  taskId: string,
+  today = localDate(state.settings.timezone),
+) {
+  const next = copy(state);
+  const task = next.tasks.find((item) => item.id === taskId);
+  if (!task || task.goalId === null || task.status !== "pending")
+    throw new Error("Only pending goal steps can be removed.");
+  if (task.activityId) task.status = "skipped";
+  else {
+    next.tasks = next.tasks.filter((item) => item.id !== taskId);
+    for (const item of next.tasks)
+      item.dependsOn = item.dependsOn.filter((key) => key !== taskId);
+  }
+  const choice = `${task.date}/${task.slotId}`;
+  if (next.choices[choice] === taskId) delete next.choices[choice];
+  validateBackup(next, today);
+  return commit(
+    state,
+    next,
+    task.activityId ? "Step skipped" : "Step deleted",
+  );
 }
 export function addTodo(state: CalendarState, title: string, minutes = 30) {
   if (typeof title !== "string" || !title.trim() || title.trim().length > 180)
@@ -1066,6 +1147,14 @@ export function completeTask(
       alternative.status = "skipped";
   return commit(state, next, "Task completion");
 }
+export function reopenTask(state: CalendarState, taskId: string) {
+  const next = copy(state);
+  const task = next.tasks.find((item) => item.id === taskId);
+  if (!task || task.status !== "done")
+    throw new Error("Only completed tasks can be marked incomplete.");
+  task.status = "pending";
+  return commit(state, next, "Task reopened");
+}
 export function catchUp(
   state: CalendarState,
   today = localDate(state.settings.timezone),
@@ -1215,7 +1304,7 @@ export function approvePlan(
     goal: CalendarState["goals"][number] = {
       id: goalId,
       name: plan.goalName,
-      color: COLORS[next.goals.length % COLORS.length],
+      color: unusedGroupColour(state),
       status: later ? "later" : "active",
       recurrence:
         plan.kind === "recurring"

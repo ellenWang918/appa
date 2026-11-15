@@ -1,6 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assistantChatHistory } from "../dist/runtime/src/planningChat.js";
+import {
+  assistantChatHistory,
+  parseChatComposerInput,
+} from "../dist/runtime/src/planningChat.js";
+
+test("Scheduling details answer an open chat question while named events can still be added directly", () => {
+  const today = "2026-11-15";
+  for (const reply of [
+    "Every Sunday at 9 am",
+    "Tomorrow at 9 am and weekly",
+    "Every Sunday morning at 9",
+  ]) {
+    assert.equal(parseChatComposerInput(reply, today, true).candidate, false);
+    assert.equal(parseChatComposerInput(reply, today, false).candidate, true);
+  }
+
+  const named = parseChatComposerInput(
+    "Check peace lily every Sunday at 9 am",
+    today,
+    true,
+  );
+  assert.equal(named.event.title, "Check peace lily");
+  assert.equal(named.event.repeat, "weekly");
+});
 
 test("Calendar chat retains the first request, recent clarification and the actual editable proposal for follow-ups", () => {
   const messages = [{ role: "user", text: "Run five kilometres" }];

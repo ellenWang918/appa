@@ -163,7 +163,21 @@ app.whenReady().then(async () => {
     assert.equal(event.start, 540);
     assert.equal(event.minutes, 30);
     await click(`.timeline-event[data-task-id="${event.id}"] .calendar-event`);
-    await button("Edit", "document.querySelector('.task-card')");
+    await click('.task-card [aria-label="Event options"]');
+    await waitFor(`document.activeElement?.textContent.includes('Copy')`);
+    assert.equal(await run(`document.querySelectorAll('.event-card-menu [role="menuitem"]').length`), 4);
+    await click('.event-card-menu [role="menuitem"]:nth-child(2)');
+    await waitFor(`document.querySelector('.event-creator input[name="title"]')?.value === 'Renderer appointment'`);
+    await button("Cancel", "document.querySelector('.event-creator')");
+    await waitFor(`!document.querySelector('.event-creator')`);
+    await click(`.timeline-event[data-task-id="${event.id}"] .calendar-event`);
+    for (const field of ["date", "start", "end", "title"]) {
+      await click(`.task-card [data-event-field="${field}"]`);
+      assert.equal(await run(`document.activeElement.name`), field);
+      if (field !== "title") {
+        await button("Cancel", "document.querySelector('.task-card')");
+      }
+    }
     await type(
       '.task-card-editor input[name="title"]',
       "Renderer edited appointment",
@@ -336,10 +350,19 @@ app.whenReady().then(async () => {
     assert.equal(await run('window.eventRequests'), 0);
     await compact();
     await waitFor(`!!document.querySelector('.timeline-event[data-task-id="${direct.id}"] .calendar-event.selected')`);
+    const timelineHeight = await run(`document.querySelector('.time-grid').getBoundingClientRect().height`);
+    assert.ok(timelineHeight >= 40 * 24);
     await capture('inline-event-created.png');
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
     assert.deepEqual((await stored()).state.tasks, beforeEvent.state.tasks);
+
+    await type(composer, 'Short timeline check tomorrow at 14:00 for 5 min');
+    await sendChat();
+    await waitFor(`document.querySelector('.calendar-event.selected')?.textContent.includes('Short timeline check')`);
+    assert.equal(await run(`document.querySelector('.time-grid').getBoundingClientRect().height`), timelineHeight);
+    await button('Undo', "document.querySelector('.undo-toast')");
+    await durable();
 
     const press = async (keyCode, modifiers = []) => {
       window.webContents.sendInputEvent({type:'keyDown', keyCode, modifiers});
@@ -501,6 +524,17 @@ app.whenReady().then(async () => {
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
     assert.deepEqual((await stored()).state.tasks, beforeEvent.state.tasks);
+    // Moving tonight's date keeps the inferred evening range.
+    await type(composer, 'Dinner tonight 7–9');
+    assert.equal(await run(`document.querySelector('[data-event-token="time"]').textContent`), '19:00');
+    await run(`document.querySelector('[data-event-token="date"]').focus()`);
+    await press('Up');
+    assert.equal(await rawComposer(), `Dinner ${tomorrow} 19:00 to 21:00`);
+    await type(composer, '');
+    await type(composer, 'Review tomorrow morning at 6');
+    assert.equal(await run(`document.querySelector('[data-event-token="date"]').dataset.raw`), 'tomorrow morning');
+    assert.equal(await run(`document.querySelector('[data-event-token="time"]').textContent`), '06:00');
+    await type(composer, '');
     // Arrow edits retain a range's duration and an implicit weekly recurrence.
     await type(composer, 'Team review every Friday from 2pm to 3pm');
     await run(`document.querySelector('[data-event-token="date"]').focus()`);
@@ -564,16 +598,31 @@ app.whenReady().then(async () => {
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
 
-    // Editing a time range must retain its duration when it becomes a start-time chip.
+    // Typing an unfinished end keeps the start tagged and adds the end tag once valid.
+    await type(composer, 'Draft range tomorrow from 2pm');
+    for (const fragment of [' to ', '1', '5:', '3']) {
+      await window.webContents.insertText(fragment);
+      await new Promise(resolve => setTimeout(resolve, 35));
+      assert.deepEqual(await run(`Array.from(document.querySelectorAll('[data-event-token="time"]'), tag => tag.textContent)`), ['14:00']);
+    }
+    await window.webContents.insertText('0');
+    await waitFor(`document.querySelector('[data-chip-control="endTime"]')?.textContent === '15:30'`);
+
+    // Both endpoints stay visible when moving a time range, and the end can be edited independently.
     await type(composer, 'Range review tomorrow from 2pm to 3pm');
     await click('[data-event-token="time"]');
     await type('.composer-token-picker input[type="time"]', '16:00');
+    await button('Done', "document.querySelector('.composer-token-picker')");
+    assert.deepEqual(await run(`Array.from(document.querySelectorAll('[data-event-token="time"]'), tag => tag.textContent)`), ['16:00', '17:00']);
+    assert.equal(await run(`document.querySelector('[data-chip-control="time"]').nextSibling.textContent`), ' - ');
+    await click('[data-chip-control="endTime"]');
+    await type('.composer-token-picker input[type="time"]', '17:30');
     await button('Done', "document.querySelector('.composer-token-picker')");
     await sendChat();
     await durable();
     const range = (await stored()).state.tasks.find(task => task.title === 'Range review');
     assert.equal(range.start, 960);
-    assert.equal(range.minutes, 60);
+    assert.equal(range.minutes, 90);
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
 
@@ -633,6 +682,30 @@ app.whenReady().then(async () => {
     await waitFor(`!!document.querySelector('button[aria-label="Goal options for Renderer goal"]')`);
     await button('Today');
     await waitFor(`!!document.querySelector('.timeline-event[data-task-id="renderer-goal-task"]')`);
+    const goalCheckbox = '.timeline-event[data-task-id="renderer-goal-task"] [role="checkbox"]';
+    await click(goalCheckbox);
+    await durable();
+    assert.equal(await run(`document.querySelector(${JSON.stringify(goalCheckbox)}).getAttribute('aria-checked')`), 'true');
+    assert.equal(await run(`!!document.querySelector('.task-card')`), false);
+    assert.equal((await stored()).state.tasks.find(task => task.id === 'renderer-goal-task').status, 'done');
+    await click(goalCheckbox);
+    await durable();
+    assert.equal(await run(`document.querySelector(${JSON.stringify(goalCheckbox)}).getAttribute('aria-checked')`), 'false');
+    await click('.timeline-event[data-task-id="renderer-goal-task"] .calendar-event');
+    await waitFor(`document.querySelector('.task-card .event-card-properties')?.textContent.includes('Renderer goal')`);
+    await button('Mark as complete', "document.querySelector('.task-card')");
+    await durable();
+    assert.equal((await stored()).state.tasks.find(task => task.id === 'renderer-goal-task').status, 'done');
+    await button('Mark as incomplete', "document.querySelector('.task-card')");
+    await durable();
+    assert.equal((await stored()).state.tasks.find(task => task.id === 'renderer-goal-task').status, 'pending');
+    for (const field of ['date', 'start', 'end', 'title']) {
+      await click(`.task-card [data-event-field="${field}"]`);
+      assert.equal(await run(`document.activeElement.name`), field);
+      assert.equal(await run(`!!document.querySelector('.task-card .all-day-toggle, .task-card .repeat-field')`), false);
+      await button('Cancel', "document.querySelector('.task-card')");
+    }
+    await click('.task-card-close');
     assert.equal(await run(`document.querySelectorAll('.goals-rail .calendar-group-item[data-group-kind="goal"] .calendar-group-row').length`),1);
     await click('input[aria-label="Show Renderer goal events"]');
     await waitFor(`!document.querySelector('.timeline-event[data-task-id="renderer-goal-task"]')`);

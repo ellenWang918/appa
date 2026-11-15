@@ -7,7 +7,11 @@ import {
 } from "react";
 import type { ClipboardEvent, Ref } from "react";
 import { X } from "@phosphor-icons/react";
-import type { EventInputParse, EventInputToken } from "./eventComposer";
+import {
+  dateMeridiem,
+  type EventInputParse,
+  type EventInputToken,
+} from "./eventComposer";
 import { addDays, clockTime, dateLabel } from "./calendar";
 import { EVENT_REPEATS, eventRepeatLabel, isEventRepeat } from "./eventRepeat";
 import { useInterfaceText } from "./InterfaceLanguage";
@@ -17,8 +21,21 @@ export interface ComposerInputHandle {
   focus: () => void;
 }
 type ChipKind = EventInputToken["kind"];
-type Chip = { kind: ChipKind; start: number; end: number; label: string };
+type Chip = {
+  kind: ChipKind;
+  start: number;
+  end: number;
+  label: string;
+  endpoint?: "start" | "end";
+};
+type ChipControl = ChipKind | "endTime";
 type TextSpan = { start: number; end: number };
+
+const chipControl = (chip: Chip): ChipControl =>
+  chip.endpoint === "end" ? "endTime" : chip.kind;
+
+const rangeText = (start: number, end: number) =>
+  `${clockTime(start)} to ${clockTime(end)}`;
 
 // Deletion keeps an unwrapped tag as text, even if a shorter value still parses.
 // Typing into that span resumes recognition; edits elsewhere leave it unwrapped.
@@ -71,8 +88,8 @@ function movedSpans(
 // Chips retain their original text independently of the shorter display label.
 // Browser editing, paste and selection all round-trip through this plain text.
 function plainText(node: Node): string {
-  if (node instanceof HTMLElement && node.dataset.eventToken)
-    return node.dataset.raw ?? "";
+  if (node instanceof HTMLElement && node.dataset.raw !== undefined)
+    return node.dataset.raw;
   if (node.nodeType === Node.TEXT_NODE)
     return (node.textContent ?? "").replaceAll("\u00a0", " ");
   if (node.nodeName === "BR") return "\n";
@@ -87,7 +104,7 @@ function plainText(node: Node): string {
 }
 function selectionOffset(root: Node, target: Node, offset: number): number {
   if (root.nodeType === Node.TEXT_NODE) return offset;
-  if (root instanceof HTMLElement && root.dataset.eventToken)
+  if (root instanceof HTMLElement && root.dataset.raw !== undefined)
     return offset === 0 && root === target ? 0 : plainText(root).length;
   let total = 0;
   for (const [index, child] of Array.from(root.childNodes).entries()) {
@@ -177,20 +194,30 @@ export function InlineEventInput({
   const shell = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const rendered = useRef("");
-  const pendingFocus = useRef<ChipKind | null>(null);
+  const pendingFocus = useRef<ChipControl | null>(null);
   const pendingSelection = useRef<[number, number] | null>(null);
   const [editing, setEditing] = useState<{ value: string; spans: TextSpan[] }>({
     value: "",
     spans: [],
   });
   const editingSpans = movedSpans(editing.value, value, editing.spans);
-  const [picker, setPicker] = useState<ChipKind | null>(null);
+  const [picker, setPicker] = useState<ChipControl | null>(null);
   const [date, setDate] = useState("");
   const [start, setStart] = useState("");
+  const [endTime, setEndTime] = useState("");
   const [allDay, setAllDay] = useState(false);
   const [minutes, setMinutes] = useState("30");
   const [repeat, setRepeat] = useState<EventRepeatChoice>("none");
   const [pickerError, setPickerError] = useState("");
+  const pickerLabel = t(
+    picker === "duration"
+      ? "Duration"
+      : picker === "repeat"
+        ? "Repeat"
+        : picker === "endTime"
+          ? "End time"
+          : "Date and time",
+  );
   useImperativeHandle(
     ref,
     () => ({ focus: () => editor.current?.focus() }),
@@ -199,13 +226,41 @@ export function InlineEventInput({
 
   const chips: Chip[] = [];
   const details = parsed.details;
-  for (const token of parsed.tokens) {
+  const rangeToken = parsed.tokens.find((token) => token.range);
+  const rangeDraft = rangeToken?.range;
+  const range =
+    rangeDraft && rangeDraft.end !== null
+      ? { ...rangeDraft, end: rangeDraft.end }
+      : undefined;
+  const unfinishedRange =
+    rangeToken && rangeDraft?.end === null
+      ? value.slice(rangeDraft.startEnd, rangeToken.end)
+      : "";
+  function addChip(chip: Chip) {
     if (
-      editingSpans.some(
-        (span) => token.start < span.end && token.end > span.start,
-      )
+      !editingSpans.some((span) => chip.start < span.end && chip.end > span.start)
     )
+      chips.push(chip);
+  }
+  for (const token of parsed.tokens) {
+    if (token.range) {
+      addChip({
+        kind: "time",
+        start: token.start,
+        end: token.range.startEnd,
+        label: clockTime(token.range.start),
+        endpoint: "start",
+      });
+      if (token.range.end !== null)
+        addChip({
+          kind: "time",
+          start: token.range.endStart,
+          end: token.end,
+          label: clockTime(token.range.end),
+          endpoint: "end",
+        });
       continue;
+    }
     const dateText = details.date
       ? dateLabel(
           details.date,
@@ -227,7 +282,7 @@ export function InlineEventInput({
               : token.kind === "allDay"
                 ? t("All day")
                 : token.text;
-    chips.push({ ...token, label });
+    addChip({ ...token, label });
   }
   const markupKey = JSON.stringify([value, chips, disabled]);
   useLayoutEffect(() => {
@@ -255,12 +310,24 @@ export function InlineEventInput({
     pendingSelection.current = null;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
-    for (const chip of chips) {
-      fragment.append(document.createTextNode(value.slice(cursor, chip.start)));
+    for (const [index, chip] of chips.entries()) {
+      const between = value.slice(cursor, chip.start);
+      if (
+        chip.endpoint === "end" &&
+        chips[index - 1]?.endpoint === "start" &&
+        /^\s*(?:[-–—]|to|until)\s*$/i.test(between)
+      ) {
+        const separator = document.createElement("span");
+        separator.contentEditable = "false";
+        separator.dataset.raw = between;
+        separator.textContent = " - ";
+        fragment.append(separator);
+      } else fragment.append(document.createTextNode(between));
       const element = document.createElement("span");
       element.className = "composer-token";
       element.contentEditable = "false";
       element.dataset.eventToken = chip.kind;
+      element.dataset.chipControl = chipControl(chip);
       element.dataset.raw = value.slice(chip.start, chip.end);
       element.dataset.start = String(chip.start);
       element.dataset.end = String(chip.end);
@@ -292,7 +359,7 @@ export function InlineEventInput({
     if (pendingFocus.current) {
       root
         .querySelector<HTMLElement>(
-          `[data-event-token="${pendingFocus.current}"]`,
+          `[data-chip-control="${pendingFocus.current}"]`,
         )
         ?.focus();
       pendingFocus.current = null;
@@ -461,6 +528,14 @@ export function InlineEventInput({
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return true;
       changes.date = nextDate;
       if (
+        dateMeridiem(value.slice(chip.start, chip.end)) &&
+        !details.allDay &&
+        details.start !== undefined
+      )
+        changes.time = range
+          ? rangeText(range.start, range.end)
+          : clockTime(details.start) + unfinishedRange;
+      if (
         /\bevery\b/i.test(value.slice(chip.start, chip.end)) &&
         details.repeat &&
         details.repeat !== "none"
@@ -468,26 +543,30 @@ export function InlineEventInput({
         changes.repeat = eventRepeatLabel(details.repeat).toLowerCase();
     } else {
       if (details.start === undefined) return false;
-      changes.time = clockTime(
-        Math.max(
-          0,
-          Math.min(
-            1440 - (details.minutes ?? 30),
-            details.start + direction * 5,
-          ),
-        ),
+      const nextStart = Math.max(
+        0,
+        Math.min(1440 - (details.minutes ?? 30), details.start + direction * 5),
       );
-      if (/[-–—]|\b(?:to|until)\b/i.test(value.slice(chip.start, chip.end)))
-        changes.duration = `${details.minutes ?? 30} min`;
+      if (range && chip.endpoint === "end") {
+        const nextEnd = Math.max(
+          range.start + 5,
+          Math.min(1440, range.end + direction * 5),
+        );
+        changes.time = rangeText(range.start, nextEnd);
+        if (nextEnd !== range.end) changes.duration = "";
+      } else
+        changes.time = range
+          ? rangeText(nextStart, nextStart + range.end - range.start)
+          : clockTime(nextStart) + unfinishedRange;
     }
     const next = replaceParts(value, parsed.tokens, changes);
     setPicker(null);
     if (next !== value) {
-      pendingFocus.current = chip.kind;
+      pendingFocus.current = chipControl(chip);
       emitValue(next);
     } else
       editor.current
-        ?.querySelector<HTMLElement>(`[data-event-token="${chip.kind}"]`)
+        ?.querySelector<HTMLElement>(`[data-chip-control="${chipControl(chip)}"]`)
         ?.focus();
     return true;
   }
@@ -525,10 +604,11 @@ export function InlineEventInput({
       changed();
     }
   }
-  function openPicker(kind: ChipKind) {
+  function openPicker(kind: ChipControl) {
     if (disabled) return;
     setDate(details.date ?? "");
     setStart(details.start !== undefined ? clockTime(details.start) : "");
+    setEndTime(range ? clockTime(range.end % 1440) : "");
     setAllDay(!!details.allDay);
     setMinutes(String(details.minutes ?? 30));
     setRepeat(details.repeat ?? "none");
@@ -541,10 +621,6 @@ export function InlineEventInput({
   }
   function applyPicker() {
     if (disabled) return;
-    const range = parsed.tokens.some(
-      (token) =>
-        token.kind === "time" && /[-–—]|\b(?:to|until)\b/i.test(token.text),
-    );
     const recurringDate = parsed.tokens.some(
       (token) => token.kind === "date" && /\bevery\b/i.test(token.text),
     );
@@ -556,10 +632,21 @@ export function InlineEventInput({
         return;
       }
       changes = { duration: `${duration} min` };
-      // A range owns both endpoints. Replace it with its start when changing
-      // duration, so the old end cannot contradict the new duration.
-      if (range && details.start !== undefined)
-        changes.time = clockTime(details.start);
+      if (range) {
+        if (range.start + duration > 1440) {
+          setPickerError(t("The event would run past midnight. Choose an earlier time or shorter duration."));
+          return;
+        }
+        changes.time = rangeText(range.start, range.start + duration);
+      }
+    } else if (picker === "endTime" && range) {
+      const [hour, minute] = endTime.split(":").map(Number);
+      const end = endTime === "00:00" ? 1440 : hour * 60 + minute;
+      if (!Number.isInteger(end) || end - range.start < 5) {
+        setPickerError(t("Choose an end time at least 5 minutes after the start, within the same day."));
+        return;
+      }
+      changes = { time: rangeText(range.start, end), duration: "" };
     } else if (picker === "repeat")
       changes = {
         repeat: repeat === "none" ? "" : eventRepeatLabel(repeat).toLowerCase(),
@@ -572,12 +659,19 @@ export function InlineEventInput({
       }
       changes = {
         date,
-        time: allDay ? "" : start,
+        time: allDay ? "" : start + unfinishedRange,
         allDay: allDay ? "all day" : "",
       };
       if (allDay) changes.duration = "";
-      else if (range && details.minutes !== undefined)
-        changes.duration = `${details.minutes} min`;
+      else if (range) {
+        const [hour, minute] = start.split(":").map(Number);
+        const end = hour * 60 + minute + range.end - range.start;
+        if (end > 1440) {
+          setPickerError(t("The event would run past midnight. Choose an earlier time or shorter duration."));
+          return;
+        }
+        changes.time = `${start} to ${clockTime(end)}`;
+      }
       // "Every Friday" combines the date and weekly repeat in one token.
       // Keep its repeat when the date picker replaces that token.
       if (recurringDate && details.repeat && details.repeat !== "none")
@@ -623,8 +717,8 @@ export function InlineEventInput({
             event.target instanceof Element
               ? event.target.closest<HTMLElement>("[data-event-token]")
               : null;
-          if (token?.dataset.eventToken)
-            openPicker(token.dataset.eventToken as ChipKind);
+          if (token?.dataset.chipControl)
+            openPicker(token.dataset.chipControl as ChipControl);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || composing.current) return;
@@ -673,7 +767,7 @@ export function InlineEventInput({
           }
           if (token && event.key === " ") {
             event.preventDefault();
-            openPicker(token.dataset.eventToken as ChipKind);
+            openPicker(token.dataset.chipControl as ChipControl);
             return;
           }
           if (event.key === "Enter" && !event.shiftKey) {
@@ -709,13 +803,7 @@ export function InlineEventInput({
         <div
           className="composer-token-picker"
           role="dialog"
-          aria-label={t(
-            picker === "duration"
-              ? "Duration"
-              : picker === "repeat"
-                ? "Repeat"
-                : "Date and time",
-          )}
+          aria-label={pickerLabel}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -729,15 +817,7 @@ export function InlineEventInput({
           }}
         >
           <header>
-            <strong>
-              {t(
-                picker === "duration"
-                  ? "Duration"
-                  : picker === "repeat"
-                    ? "Repeat"
-                    : "Date and time",
-              )}
-            </strong>
+            <strong>{pickerLabel}</strong>
             <button
               type="button"
               className="icon-button"
@@ -757,6 +837,16 @@ export function InlineEventInput({
                 max="1440"
                 value={minutes}
                 onChange={(event) => setMinutes(event.target.value)}
+              />
+            </label>
+          ) : picker === "endTime" ? (
+            <label className="field">
+              {t("End time")}
+              <input
+                autoFocus
+                type="time"
+                value={endTime}
+                onChange={(event) => setEndTime(event.target.value)}
               />
             </label>
           ) : picker === "repeat" ? (

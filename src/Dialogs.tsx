@@ -12,11 +12,11 @@ import type {
   PlanTask,
   ScheduleOptions,
   Settings as PlanningSettings,
+  Task,
 } from "./types";
 import { errorMessage } from "./errors";
 import {
   Check,
-  CheckCircle,
   Clock,
   DownloadSimple,
   Plus,
@@ -31,6 +31,7 @@ import { desktop, localPlace } from "./environment";
 import { CalendarSettings } from "./CalendarSettings";
 import { GoalSettings } from "./GoalSettings";
 import { GoalEditor } from "./GoalEditor";
+import { GoalStepCheckbox } from "./GoalStepCheckbox";
 import {
   ChatgptSignIn,
   UserSettings,
@@ -589,6 +590,8 @@ export function Settings({
 export function GoalDetails({
   goal,
   state,
+  today,
+  onToggleTaskCompletion,
   onClose,
   onActivate,
   onSave,
@@ -597,6 +600,8 @@ export function GoalDetails({
 }: {
   goal: Goal;
   state: CalendarState;
+  today: string;
+  onToggleTaskCompletion: (task: Task) => void;
   onClose: () => void;
   onActivate: () => void;
   onSave: (edit: GoalEdit) => void;
@@ -706,8 +711,13 @@ export function GoalDetails({
           <ul className="goal-task-list">
             {tasks.slice(0, visibleSteps).map((task) => (
               <li key={task.id}>
-                {task.status === "done" ? (
-                  <CheckCircle size={18} />
+                {goal.status === "active" ? (
+                  <GoalStepCheckbox
+                    state={state}
+                    task={task}
+                    today={today}
+                    onToggle={onToggleTaskCompletion}
+                  />
                 ) : (
                   <Clock size={18} />
                 )}

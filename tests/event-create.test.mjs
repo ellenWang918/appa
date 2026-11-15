@@ -14,6 +14,29 @@ const add = (state, patch = {}) =>
 const reload = (state) =>
   c.validateBackup(JSON.parse(JSON.stringify(state)), today);
 
+test("Reopening a completed repeating event keeps its date and repeat identity", () => {
+  const original = add(c.blank(today), { repeat: "weekly" });
+  const id = original.tasks[0].id;
+  const completed = reload(c.completeTask(original, id, today));
+  const reopened = c.reopenTask(completed, id);
+  assert.deepEqual(reopened.tasks[0], { ...completed.tasks[0], status: "pending" });
+  assert.deepEqual(reopened.eventSeries, completed.eventSeries);
+});
+
+test("Removing the date transfers a single repeating event occurrence to To do with Undo", () => {
+  const original = add(c.blank(today), { repeat: "weekly" });
+  const date = c.addDays(today, 7);
+  const occurrence = c.slotsFor(original, date)[0].tasks[0];
+  const next = c.unscheduleEvent(original, occurrence.id);
+  assert.deepEqual(next.todos, [{ id: occurrence.id, title: appointment.title, minutes: 120, done: false }]);
+  assert.equal(c.slotsFor(next, date).length, 0);
+  assert.equal(c.slotsFor(next, c.addDays(date, 7)).length, 1);
+  assert.deepEqual(reload(next).todos, next.todos);
+  const restored = c.undoChange(next);
+  assert.equal(c.slotsFor(restored, date)[0].tasks[0].id, occurrence.id);
+  assert.deepEqual(restored.todos ?? [], []);
+});
+
 test("Past events support creation, editing, reload and recovery without moving", () => {
   const date = c.addDays(today, -7);
   for (const extra of [{}, { allDay: true }, { repeat: "weekly" }]) {

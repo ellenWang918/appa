@@ -32,6 +32,7 @@ import {
 import { errorMessage } from "./errors";
 import { useTimelineResize } from "./useTimelineResize";
 import { useCalendarQueries } from "./useCalendarQueries";
+import { GoalStepCheckbox } from "./GoalStepCheckbox";
 
 const timelineEnd = 24 * 60;
 const hours = Array.from({ length: 25 }, (_, i) => i * 60);
@@ -47,6 +48,7 @@ export function CalendarTimeline({
   onDate,
   onSlot,
   onMove,
+  onToggleTaskCompletion,
   draggedTodo,
   onScheduleTodo,
   onCreate,
@@ -65,6 +67,7 @@ export function CalendarTimeline({
   onDate: (date: string) => void;
   onSlot: (slot: Slot, anchor: HTMLElement) => void;
   onMove: (task: Task, date: string, start: number, minutes?: number) => void;
+  onToggleTaskCompletion: (task: Task) => void;
   draggedTodo: Todo | null;
   onScheduleTodo: (
     todo: Todo,
@@ -162,16 +165,10 @@ export function CalendarTimeline({
     date,
     slots: queries.slotsFor(date),
   }));
-  const shortestSlot = slotsByDay
-    .flatMap(({ slots }) => slots)
-    .reduce((minutes, slot) => Math.min(minutes, slot.duration), 60);
-  // Reserve at least 20px per short step while keeping empty hours compact.
-  const hourHeight = Math.max(56, Math.ceil((20 * 60) / shortestSlot));
   const currentDayIndex = dates.indexOf(today);
   const gridStyle = {
     "--day-count": dates.length,
     "--hour-count": 24,
-    "--hour-height": `${hourHeight}px`,
   } as CSSProperties;
 
   return (
@@ -351,6 +348,8 @@ export function CalendarTimeline({
                   key={slot.id}
                   slot={slot}
                   state={state}
+                  today={today}
+                  onToggleTaskCompletion={onToggleTaskCompletion}
                   available={
                     (slots[index + 1]?.start ?? timelineEnd) - slot.start
                   }
@@ -479,6 +478,8 @@ export function CalendarTimeline({
 function CalendarEvent({
   slot,
   state,
+  today,
+  onToggleTaskCompletion,
   onClick,
   available,
   selected,
@@ -496,6 +497,8 @@ function CalendarEvent({
 }: {
   slot: Slot;
   state: CalendarState;
+  today: string;
+  onToggleTaskCompletion: (task: Task) => void;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   available: number;
   selected: boolean;
@@ -525,7 +528,7 @@ function CalendarEvent({
     blocked = cal.isBlocked(state, task);
   return (
     <div
-      className={`timeline-event${resizing ? " resizing" : ""}`}
+      className={`timeline-event${goal ? " timeline-goal-step" : ""}${resizing ? " resizing" : ""}`}
       data-task-id={task.id}
       data-goal-color={cal.slotGoalColor(state, slot)}
       style={{
@@ -557,7 +560,7 @@ function CalendarEvent({
         })}
       >
         <strong>
-          {slot.done && <Check size={13} />}
+          {slot.done && !goal && <Check size={13} />}
           {blocked && <LockSimple size={11} />}
           {shared ? t("Choose one") : task.title}
           {slot.duration < 40 && (
@@ -576,6 +579,15 @@ function CalendarEvent({
           <small>{goal?.name ?? t("Event")}</small>
         )}
       </button>
+      {goal && (
+        <GoalStepCheckbox
+          state={state}
+          task={task}
+          today={today}
+          slot={slot}
+          onToggle={onToggleTaskCompletion}
+        />
+      )}
       {resizable &&
         (["start", "end"] as const).map((edge) => (
           <button
