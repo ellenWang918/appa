@@ -19,7 +19,7 @@
 
 ![appa Day view with scheduled goal steps, a daily task list and an open To do list](docs/screenshots/day-and-todos.jpg)
 
-*Day view in the 0.1.6 preview, shown with sample tasks.*
+*Day view with a scheduled event, goal steps and a sample to-do list.*
 
 ## See what’s on your plate
 
@@ -28,9 +28,9 @@ Switch between Day, Week, Month and Year. Keep work, personal plans and routines
 <details>
 <summary>See the Week view</summary>
 
-![appa Week view showing colour-coded goal steps on a weekly timeline](docs/screenshots/week.jpg)
+![appa Week view with colour-coded goal steps and an open event card](docs/screenshots/week.jpg)
 
-*Week view in the 0.1.6 preview.*
+*Week view with the details of a sample event open.*
 
 </details>
 
