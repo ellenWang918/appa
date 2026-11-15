@@ -5,6 +5,75 @@ import { parseEventInput } from "../dist/runtime/src/eventComposer.js";
 const today = "2026-10-28";
 const parse = (text, date = today) => parseEventInput(text, date);
 
+test("A date list shares the title and time range across separate events", () => {
+  const date = "2026-11-15";
+  const text = "part time work tomorrow and Tuesday from 11:00 to 16:00";
+  const result = parse(text, date);
+  assert.equal(result.issue, null);
+  assert.equal(result.event, null);
+  assert.deepEqual(
+    result.events,
+    ["2026-11-16", "2026-11-17"].map((day) => ({
+      title: "part time work",
+      date: day,
+      start: 660,
+      minutes: 300,
+      allDay: false,
+      repeat: "none",
+    })),
+  );
+  assert.deepEqual(
+    result.tokens
+      .filter((token) => token.kind === "date")
+      .map((token) => token.date),
+    ["2026-11-16", "2026-11-17"],
+  );
+  const deduplicated = parse("work tomorrow and Monday at 11:00", date);
+  assert.equal(deduplicated.event.title, "work");
+  assert.equal(deduplicated.events, undefined);
+  const list = parse("Leave Monday, 2026-11-20, and Tuesday all day", date);
+  assert.deepEqual(
+    list.events.map((event) => event.date),
+    ["2026-11-16", "2026-11-20", "2026-11-17"],
+  );
+  assert.ok(list.events.every((event) => event.allDay));
+});
+
+test("Separate entries keep their own titles, schedules and inline tag offsets", () => {
+  for (const separator of ["; ", "\n", " and "]) {
+    const text = `Lunch tomorrow at noon${separator}Work Friday from 13:00 to 18:00`;
+    const result = parse(text);
+    assert.equal(result.issue, null, text);
+    assert.deepEqual(
+      result.events.map(({ title, start, minutes }) => [title, start, minutes]),
+      [
+        ["Lunch", 720, 30],
+        ["Work", 780, 300],
+      ],
+    );
+    const range = result.groups[1].tokens.find((token) => token.range);
+    assert.equal(text.slice(range.start, range.range.startEnd), "from 13:00");
+    assert.equal(text.slice(range.range.endStart, range.end), "18:00");
+  }
+});
+
+test("Ambiguous alternatives and incomplete batches cannot create a partial event", () => {
+  for (const text of [
+    "Work tomorrow or Friday at noon",
+    "Work tomorrow morning and Friday evening at 6",
+    "Lunch tomorrow at noon; Work Friday",
+    "Lunch; Work Friday at noon",
+    "Lunch tomorrow at noon and Work Friday",
+  ]) {
+    const result = parse(text);
+    assert.ok(result.issue, text);
+    assert.equal(result.event, null, text);
+    assert.equal(result.events, undefined, text);
+  }
+  const question = parse("What is on tomorrow; Work Friday at noon");
+  assert.equal(question.candidate, false);
+});
+
 test("Inline composition extracts the reference event and preserves exact token offsets", () => {
   const text = "Review launch notes Fri 2:55 PM for 45 min";
   const result = parse(text);
@@ -105,10 +174,10 @@ test("Tonight uses the calendar's current date and defaults unqualified times to
       allDay: false,
       repeat: "none",
     });
-    assert.deepEqual(
-      result.tokens.map(({ kind }) => kind).sort(),
-      ["date", "time"],
-    );
+    assert.deepEqual(result.tokens.map(({ kind }) => kind).sort(), [
+      "date",
+      "time",
+    ]);
   }
   assert.equal(parse("Dinner tonight").details.date, today);
   assert.equal(parse("Dinner tonight").event, null);
@@ -218,7 +287,10 @@ test("Weekly volunteering accepts a Wednesday typo and previews the inferred aft
   assert.equal(parse("Volunteering tomorrow from 11:00 to 05:30").event, null);
   assert.equal(parse("Volunteering tomorrow from 11:00 to 5:30am").event, null);
   assert.equal(parse("Volunteering tomorrow from 23:00 to 5:30").event, null);
-  assert.equal(parse("Volunteering tomorrow from 4:00 to 5:30").event.minutes, 90);
+  assert.equal(
+    parse("Volunteering tomorrow from 4:00 to 5:30").event.minutes,
+    90,
+  );
 });
 
 test("A range keeps exact raw spans for its two visible time tags", () => {
@@ -253,7 +325,10 @@ test("A known range start stays tagged while the end is incomplete or invalid", 
     const result = parse(`appointment tomorrow from ${start} to 3:30pm`);
     assert.equal(result.event.start, 840);
     assert.equal(result.event.minutes, 90);
-    assert.equal(result.tokens.find((token) => token.kind === "time").range.end, 930);
+    assert.equal(
+      result.tokens.find((token) => token.kind === "time").range.end,
+      930,
+    );
   }
 });
 

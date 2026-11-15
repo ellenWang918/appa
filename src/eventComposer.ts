@@ -5,7 +5,13 @@ export interface EventInputToken {
   start: number;
   end: number;
   text: string;
-  range?: { startEnd: number; endStart: number; start: number; end: number | null };
+  date?: string;
+  range?: {
+    startEnd: number;
+    endStart: number;
+    start: number;
+    end: number | null;
+  };
 }
 
 export interface EventInputParse {
@@ -13,6 +19,15 @@ export interface EventInputParse {
   event: TaskEdit | null;
   candidate: boolean;
   issue: string | null;
+  details: Partial<TaskEdit>;
+  events?: TaskEdit[];
+  groups?: EventInputGroup[];
+}
+
+export interface EventInputGroup {
+  start: number;
+  end: number;
+  tokens: EventInputToken[];
   details: Partial<TaskEdit>;
 }
 
@@ -40,8 +55,7 @@ const MONTH_WORD =
   "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const WEDNESDAY_TYPOS = ["wendesday", "wednsday", "wensday"];
-const WEEKDAY_WORD =
-  `(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|${WEDNESDAY_TYPOS.join("|")}|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)`;
+const WEEKDAY_WORD = `(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|${WEDNESDAY_TYPOS.join("|")}|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)`;
 const CLOCK_WORD =
   "(?:\\d{1,2}(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?|noon|midnight)";
 
@@ -96,7 +110,9 @@ function clockValue(
   const minute = Number(match[2] ?? 0);
   const meridiem =
     match[3] ??
-    (hour >= 1 && hour <= 12 ? inheritedMeridiem ?? defaultMeridiem : undefined);
+    (hour >= 1 && hour <= 12
+      ? (inheritedMeridiem ?? defaultMeridiem)
+      : undefined);
   if (minute > 59) return null;
   if (meridiem) {
     if (hour < 1 || hour > 12) return null;
@@ -141,8 +157,7 @@ function eventTitle(text: string, tokens: readonly EventInputToken[]) {
   return title || "New event";
 }
 
-/** Recognise a single event locally. Parsing never changes the supplied text or calendar. */
-export function parseEventInput(text: string, today: string): EventInputParse {
+function parseEventGroup(text: string, today: string): EventInputParse {
   const empty = (): EventInputParse => ({
     tokens: [],
     event: null,
@@ -289,7 +304,7 @@ export function parseEventInput(text: string, today: string): EventInputParse {
   collect(
     "date",
     new RegExp(
-      `\\b(?:on\\s+)?(?:(this|next|every)\\s+)?(${WEEKDAY_WORD})\\b`,
+      `\\b(?:on\\s+)?(?:(this|next|every)\\s+)?(${WEEKDAY_WORD})(?:\\s+(?:morning|afternoon|evening))?\\b`,
       "gi",
     ),
     dates,
@@ -345,8 +360,15 @@ export function parseEventInput(text: string, today: string): EventInputParse {
   );
 
   // Ranges are collected first so a single time token owns both endpoints.
-  const dayPart = dates.find(({ token }) => dateMeridiem(token.text))?.token;
-  const defaultMeridiem = dayPart && dateMeridiem(dayPart.text);
+  const dayParts = new Set(
+    dates.map(({ token }) => dateMeridiem(token.text)).filter(Boolean),
+  );
+  const defaultMeridiem =
+    dayParts.size === 1 ? dayParts.values().next().value : undefined;
+  const dayPart = defaultMeridiem
+    ? dates.find(({ token }) => dateMeridiem(token.text) === defaultMeridiem)
+        ?.token
+    : undefined;
   const rangeEndWord = String.raw`${CLOCK_WORD}|\d{1,2}:\d?|\d{1,2}(?::\d{2})?\s*[ap]|(?=$)`;
   const rangePattern = new RegExp(
     `(?<!:)\\b((?:at|from)\\s+)?(${CLOCK_WORD})\\s*(?:[-–—]|\\b(?:to|until)\\b)\\s*(${rangeEndWord})(?![\\w:])`,
@@ -475,10 +497,24 @@ export function parseEventInput(text: string, today: string): EventInputParse {
     issues.push(
       "Enter the time in your calendar's timezone, without a timezone abbreviation.",
     );
+  dates.sort((a, b) => a.token.start - b.token.start);
   const uniqueDates = [
     ...new Set(dates.flatMap((part) => (part.value ? [part.value] : []))),
   ];
-  if (uniqueDates.length > 1) issues.push("Choose one date for this event.");
+  const dateTokens = dates.map(({ token }) => token);
+  const dateList =
+    dateTokens.length > 1 &&
+    dateTokens
+      .slice(1)
+      .every((item, index) =>
+        /^\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)$/i.test(
+          text.slice(dateTokens[index].end, item.start),
+        ),
+      );
+  if (uniqueDates.length > 1 && (!dateList || dayParts.size > 1))
+    issues.push(
+      "Join dates that share a time with ‘and’, or separate events with a semicolon.",
+    );
   if (times.length > 1)
     issues.push("Choose one start time, or a single start–end range.");
   if (durations.length > 1) issues.push("Choose one duration for this event.");
@@ -517,30 +553,122 @@ export function parseEventInput(text: string, today: string): EventInputParse {
     .filter((part) => part.value !== null)
     .map((part) => part.token)
     .sort((a, b) => a.start - b.start);
-  details.title = eventTitle(text, tokens);
+  for (const { token, value } of dates) if (value) token.date = value;
+  details.title = eventTitle(
+    text,
+    dateList
+      ? [
+          ...tokens.filter(({ kind }) => kind !== "date"),
+          { ...dateTokens[0], end: dateTokens[dateTokens.length - 1].end },
+        ]
+      : tokens,
+  );
   if (details.title.length > 180)
     issues.push("Use an event name of no more than 180 characters.");
   const issue =
     issues[0] ??
-    (!details.date
+    (!uniqueDates.length
       ? "Add a date, such as tomorrow or Friday."
       : details.start === undefined
         ? "Add a time, such as 2 pm, or say all day."
         : null);
+  const events = issue
+    ? []
+    : uniqueDates.map((date) => ({
+        title: details.title!,
+        date,
+        start: details.start!,
+        minutes: details.minutes!,
+        allDay: details.allDay,
+        repeat: details.repeat,
+      }));
   return {
     tokens,
     candidate: true,
     issue,
     details,
-    event: issue
-      ? null
-      : {
-          title: details.title,
-          date: details.date!,
-          start: details.start!,
-          minutes: details.minutes,
-          allDay: details.allDay,
-          repeat: details.repeat,
-        },
+    event: events.length === 1 ? events[0] : null,
+    ...(events.length > 1 ? { events } : {}),
+  };
+}
+
+/** Recognise local event entries without changing the supplied text or calendar. */
+export function parseEventInput(text: string, today: string): EventInputParse {
+  const whole = parseEventGroup(text, today);
+  if (!whole.candidate) return whole;
+  const sections = [...text.matchAll(/[^;\r\n]+/g)].filter(([section]) =>
+    section.trim(),
+  );
+  if (
+    sections.length <= 1 &&
+    (whole.event || whole.events?.length || !/\s+and\s+/i.test(text))
+  )
+    return whole;
+  const entries: { start: number; end: number; parsed: EventInputParse }[] = [];
+  function add(start: number, end: number) {
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    const segment = text.slice(start, end);
+    const parsed = parseEventGroup(segment, today);
+    if (parsed.candidate && parsed.issue) {
+      for (const separator of segment.matchAll(/\s+and\s+/gi)) {
+        const left = parseEventGroup(segment.slice(0, separator.index), today);
+        const rightOffset = separator.index + separator[0].length;
+        if (
+          (left.event || left.events?.length) &&
+          parseEventGroup(segment.slice(rightOffset), today).tokens.some(
+            ({ kind }) => kind === "date",
+          )
+        ) {
+          add(start, start + separator.index);
+          add(start + rightOffset, end);
+          return;
+        }
+      }
+    }
+    entries.push({ start, end, parsed });
+  }
+  for (const section of sections)
+    add(section.index, section.index + section[0].length);
+  if (entries.length < 2) return whole;
+  const groups = entries.map(({ start, end, parsed }) => ({
+    start,
+    end,
+    details: parsed.details,
+    tokens: parsed.tokens.map((token) => ({
+      ...token,
+      start: token.start + start,
+      end: token.end + start,
+      ...(token.range
+        ? {
+            range: {
+              ...token.range,
+              startEnd: token.range.startEnd + start,
+              endStart: token.range.endStart + start,
+            },
+          }
+        : {}),
+    })),
+  }));
+  const invalid = entries.find(
+    ({ parsed }) => !parsed.event && !parsed.events?.length,
+  );
+  return {
+    candidate: true,
+    details: entries[0].parsed.details,
+    tokens: groups.flatMap(({ tokens }) => tokens),
+    groups,
+    event: null,
+    issue: invalid
+      ? (invalid.parsed.issue ?? "Add a date and time for each event.")
+      : null,
+    ...(!invalid
+      ? {
+          events: entries.flatMap(
+            ({ parsed }) =>
+              parsed.events ?? (parsed.event ? [parsed.event] : []),
+          ),
+        }
+      : {}),
   };
 }

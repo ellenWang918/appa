@@ -14,6 +14,7 @@ import {
   localDate,
   localMinute,
   goalFor,
+  calendarForEvent,
   availableHours,
   slotsFor,
   applyCalendarMoves,
@@ -41,7 +42,7 @@ export function validateIntent(
 ): AssistantIntent {
   if (!input || typeof input !== "object")
     throw new Error(
-      "Appa could not understand the response. Try asking in a different way.",
+      "appa could not understand the response. Try asking in a different way.",
     );
   const intent = input as AssistantIntent;
   if (
@@ -51,7 +52,7 @@ export function validateIntent(
     typeof intent.message !== "string" ||
     intent.message.length > 4000
   )
-    throw new Error("Appa returned an invalid calendar response. Try again.");
+    throw new Error("appa returned an invalid calendar response. Try again.");
   if (intent.kind === "goal") {
     intent.plan = validatePlan(intent.plan);
     if (intent.plan.clarification) {
@@ -151,7 +152,7 @@ export function retrieveCalendar(
   for (const series of state.eventSeries ?? []) {
     if (
       !matches(
-        `${series.title} ${state.personalCalendar?.name ?? ""}`,
+        `${series.title} ${calendarForEvent(state, series)?.name ?? ""}`,
         query.terms,
       )
     )
@@ -165,7 +166,7 @@ export function retrieveCalendar(
       if (
         task &&
         matches(
-          `${task.title} ${state.personalCalendar?.name ?? ""}`,
+          `${task.title} ${calendarForEvent(state, task)?.name ?? ""}`,
           query.terms,
         )
       )

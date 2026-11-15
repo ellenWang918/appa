@@ -4,7 +4,7 @@ Appa is a Windows-first Electron desktop app, published as `ellenWang918/appa` u
 
 The user chose TypeScript on 2026-10-13. Keep application code in strict TypeScript: React `.tsx`, shared modules and services `.ts`, and the sandboxed preload `.cts`. Shared domain and API types live in `src/types.ts`. Desktop runs compiled files from `dist/runtime`; preserve the static-hosting template files in their existing formats.
 
-The user renamed the product to Appa and the GitHub repository to `appa` on 2026-10-13. Use Appa for display names and new build artifacts, and `https://github.com/ellenWang918/appa` for repository links. Preserve the original installer app ID, `%APPDATA%/AI Goal Calendar` profile, session partition and storage keys for compatibility with existing installations.
+Use the black-and-coral calendar mark and lowercase **appa** for the visible brand and use `https://github.com/ellenWang918/appa` for repository links. Preserve the existing Windows executable and artifact filenames, original installer app ID, `%APPDATA%/AI Goal Calendar` profile, session partition and storage keys for compatibility with existing installations.
 
 Each person connects their own eligible ChatGPT account through the system browser. Keep tokens in the main process and out of logs, frontend code, backups and source control. Desktop starts with an empty calendar and the computer's timezone, and retains its storage origin across restarts. The browser preview remains a separate development tool.
 

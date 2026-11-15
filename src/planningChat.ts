@@ -15,7 +15,7 @@ export function parseChatComposerInput(
     parsed.candidate &&
     /^(?:new event|(?:(?:start(?:ing)?|and|then|morning|afternoon|evening)[\s,.]*)+)$/i.test(title)
   ) {
-    return { ...parsed, candidate: false, event: null, issue: null, tokens: [] };
+    return { ...parsed, candidate: false, event: null, events: undefined, groups: undefined, issue: null, tokens: [] };
   }
   return parsed;
 }

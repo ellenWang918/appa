@@ -85,6 +85,28 @@ test("Conflicting, completed or invalid-date drops preserve the original list an
   );
 });
 
+test("A to do drag preview shares drop validation without creating an event or Undo", () => {
+  const busy = cal.createEvent(
+    cal.blank(today),
+    { title: "Hidden reservation", date: today, start: 600, minutes: 60 },
+    today,
+  );
+  const state = cal.addTodo(cal.togglePersonalCalendar(busy), "Make the call");
+  const id = state.todos[0].id;
+  const before = structuredClone(state);
+  assert.throws(() => cal.validateTodoPlacement(state, id, today, 630), /overlaps/);
+  assert.throws(() => cal.validateTodoPlacement(state, id, "invalid", 660), /date/);
+  assert.throws(
+    () => cal.validateTodoPlacement(cal.toggleTodo(state, id), id, today, 660),
+    /unfinished/,
+  );
+  assert.equal(cal.validateTodoPlacement(state, id, today, 660), undefined);
+  assert.deepEqual(state, before);
+  const dropped = cal.scheduleTodo(state, id, today, 660, today);
+  assert.equal(dropped.tasks.at(-1).id, id);
+  assert.equal(dropped.undo.label, "To do scheduled");
+});
+
 test("Date-only drops become all-day events; the schedule editor can choose a different duration", () => {
   const state = cal.addTodo(cal.blank(today), "Buy groceries");
   const todo = state.todos[0];

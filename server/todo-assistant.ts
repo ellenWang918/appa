@@ -40,7 +40,7 @@ export function validateTodoRequest(input: unknown): TodoRequest {
         item.minutes > 1440,
     )
   )
-    throw new Error("Appa returned an invalid to do request. Try again.");
+    throw new Error("appa returned an invalid to do request. Try again.");
   if (request.action === "add" && !request.items.length)
     throw new Error("Give the new to do a name.");
   if (

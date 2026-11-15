@@ -1,8 +1,14 @@
-<!-- Appa's existing CalendarDots mark, from Phosphor Icons (MIT).
-     Full attribution: third-party/phosphor-icons-LICENSE.txt. -->
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="48" fill="#f5f5f5"/>
-  <g transform="translate(25.6 25.6) scale(.8)" fill="#222222">
-    <path d="M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM84,184a12,12,0,1,1,12-12A12,12,0,0,1,84,184Zm44,0a12,12,0,1,1,12-12A12,12,0,0,1,128,184Zm0-40a12,12,0,1,1,12-12A12,12,0,0,1,128,144Zm44,40a12,12,0,1,1,12-12A12,12,0,0,1,172,184Zm0-40a12,12,0,1,1,12-12A12,12,0,0,1,172,144Zm36-64H48V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <mask id="time-block-gap" maskUnits="userSpaceOnUse">
+      <rect width="256" height="256" fill="#fff"/>
+      <rect x="-40" y="151" width="188" height="80" rx="40" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="#191919" mask="url(#time-block-gap)">
+    <rect x="40" y="54" width="194" height="170" rx="37"/>
+    <rect x="82" y="27" width="30" height="61" rx="15"/>
+    <rect x="161" y="27" width="30" height="61" rx="15"/>
   </g>
+  <rect x="22" y="161" width="115" height="56" rx="28" fill="#ff5d50"/>
 </svg>

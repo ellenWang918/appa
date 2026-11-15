@@ -82,7 +82,7 @@ export function useCalendarWorkspace(initial: {
       );
       if (!saved.state)
         throw new Error(
-          "The calendar changes could not be loaded. Reopen Appa.",
+          "The calendar changes could not be loaded. Reopen appa.",
         );
       acceptStoredCalendar(saved);
       setState(saved.state);

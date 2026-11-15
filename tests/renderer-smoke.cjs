@@ -264,9 +264,9 @@ app.whenReady().then(async () => {
       if (url.endsWith('/api/session')) { const data = await response.json(); return new Response(JSON.stringify({...data, connected:true, models:[{id:'synthetic-model',name:'Synthetic model'}]}), {headers:{'Content-Type':'application/json'}}); }
       return response;
     }; window.dispatchEvent(new Event('focus'));`);
-    await type('[role="textbox"][aria-label="Message Appa"]', "Add a reviewed item");
+    await type('[role="textbox"][aria-label="Message appa"]', "Add a reviewed item");
     await run(
-      `document.querySelector('[role="textbox"][aria-label="Message Appa"]').closest('form').requestSubmit()`,
+      `document.querySelector('[role="textbox"][aria-label="Message appa"]').closest('form').requestSubmit()`,
     );
     await waitFor(`document.body.textContent.includes('Apply to do changes')`);
     assert.equal(
@@ -299,7 +299,7 @@ app.whenReady().then(async () => {
     );
 
     // Date/time chips are local: finishing creates the calendar box with no AI/review window.
-    const composer = '[role="textbox"][aria-label="Message Appa"]';
+    const composer = '[role="textbox"][aria-label="Message appa"]';
     await run(`window.eventRequests = 0; window.fetch = async (...args) => {
       const url = String(args[0]);
       if (url.endsWith('/api/assistant')) { window.eventRequests++; throw new Error('Direct events must not call AI'); }
@@ -643,6 +643,26 @@ app.whenReady().then(async () => {
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
 
+    // A shared time range creates both dates and keeps each date independently editable.
+    const shiftDates = [10, 11, 12].map(days => cal.addDays(tomorrow, days));
+    await type(composer, `Batch shift ${shiftDates[0]} and ${shiftDates[1]} from 11:00 to 16:00`);
+    await waitFor(`document.querySelector('[aria-label="Add 2 events"]') !== null`);
+    await run(`document.querySelectorAll('[data-event-token="date"]')[1].click()`);
+    await type('.composer-token-picker input[type="date"]', shiftDates[2]);
+    await button('Done', "document.querySelector('.composer-token-picker')");
+    await waitFor(`document.querySelectorAll('[data-event-token="date"]')[1]?.dataset.raw === ${JSON.stringify(shiftDates[2])}`);
+    await sendChat();
+    await durable();
+    const shifts = (await stored()).state.tasks.filter(task => task.title === 'Batch shift');
+    assert.deepEqual(shifts.map(task => [task.date, task.start, task.minutes]), [
+      [shiftDates[0], 660, 300],
+      [shiftDates[2], 660, 300],
+    ]);
+    await compact();
+    await button('Undo', "document.querySelector('.undo-toast')");
+    await durable();
+    assert.equal((await stored()).state.tasks.some(task => task.title === 'Batch shift'), false);
+
     // On narrow weeks the new card is brought into the visible horizontal and vertical area.
     window.setSize(390, 844);
     await type(composer, 'Morning review Sunday at 5am for 45 min');
@@ -671,7 +691,11 @@ app.whenReady().then(async () => {
     const goalSnapshot = goalStore.load('main');
     const goalToday = cal.localDate(goalSnapshot.state.settings.timezone);
     const goalFixture = {...goalSnapshot.state,
-      goals:[...goalSnapshot.state.goals,{id:'renderer-goal',name:'Renderer goal',color:'slate',status:'active',recurrence:null}],
+      goals:[
+        ...goalSnapshot.state.goals,
+        {id:'renderer-goal',name:'Renderer goal',color:'slate',status:'active',recurrence:null},
+        {id:'renderer-later',name:'Renderer later goal',color:'amber',status:'later',recurrence:null},
+      ],
       tasks:[...goalSnapshot.state.tasks,{id:'renderer-goal-task',goalId:'renderer-goal',title:'Goal row task',date:goalToday,start:1080,minutes:30,slotId:'renderer-goal-task',status:'pending',dependsOn:[]}],
     };
     for(let index=0;index<16;index++) goalFixture.tasks.push({id:`goal-history-${index}`,goalId:'renderer-goal',title:`Earlier step ${index+1}`,date:cal.addDays(goalToday,-index-1),start:1080,minutes:30,slotId:`goal-history-${index}`,status:'done',dependsOn:[]});
@@ -679,7 +703,7 @@ app.whenReady().then(async () => {
     goalStore.save('main',goalFixture,goalSnapshot.storageVersion);
     goalStore.close();
     await reloadGoalPage();
-    await waitFor(`!!document.querySelector('button[aria-label="Goal options for Renderer goal"]')`);
+    await waitFor(`document.querySelector('button[aria-label="Edit goal Renderer goal"]')?.textContent.trim() === 'Edit'`);
     await button('Today');
     await waitFor(`!!document.querySelector('.timeline-event[data-task-id="renderer-goal-task"]')`);
     const goalCheckbox = '.timeline-event[data-task-id="renderer-goal-task"] [role="checkbox"]';
@@ -706,7 +730,7 @@ app.whenReady().then(async () => {
       await button('Cancel', "document.querySelector('.task-card')");
     }
     await click('.task-card-close');
-    assert.equal(await run(`document.querySelectorAll('.goals-rail .calendar-group-item[data-group-kind="goal"] .calendar-group-row').length`),1);
+    assert.equal(await run(`document.querySelectorAll('.goals-rail .goal-group:not(.later) .calendar-group-item[data-group-kind="goal"] .calendar-group-row').length`),1);
     await click('input[aria-label="Show Renderer goal events"]');
     await waitFor(`!document.querySelector('.timeline-event[data-task-id="renderer-goal-task"]')`);
     await durable();
@@ -718,7 +742,7 @@ app.whenReady().then(async () => {
     await waitFor(`!!document.querySelector('.timeline-event[data-task-id="renderer-goal-task"]')`);
     await durable();
     const beforeGoalEdit = (await stored()).state;
-    await click('button[aria-label="Goal options for Renderer goal"]');
+    await click('button[aria-label="Edit goal Renderer goal"]');
     await button('Edit goal', "document.querySelector('.calendar-group-menu')");
     await type('input[aria-label="Goal name"]','Renamed goal');
     await click('button[aria-label="Change goal colour"]');
@@ -742,13 +766,14 @@ app.whenReady().then(async () => {
     await button('Show more history (1 remaining)', "document.querySelector('dialog[open]')");
     assert.equal(await run(`document.querySelector('dialog[open] .missed-history ul').children.length`),16);
     await click('dialog[open] button[aria-label="Close dialog"]');
-    await click('button[aria-label="Goal options for Renderer goal"]');
+    await click('button[aria-label="Edit goal Renderer goal"]');
     await button('Edit goal', "document.querySelector('.calendar-group-menu')");
     await type('input[aria-label="Goal name"]','Unsaved goal name');
     await click('button[aria-label="Cancel goal editing"]');
     await button('Keep editing');
     assert.equal(await run(`document.querySelector('input[aria-label="Goal name"]').value`),'Unsaved goal name');
-    await click('button[aria-label="Calendar options for Personal tasks"]');
+    assert.equal(await run(`document.querySelector('button[aria-label="Edit calendar Personal tasks"]')?.textContent.trim()`), 'Edit');
+    await click('button[aria-label="Edit calendar Personal tasks"]');
     await button('Edit calendar', "document.querySelector('.calendar-group-menu')");
     await button('Discard changes');
     await waitFor(`!!document.querySelector('input[aria-label="Calendar name"]') && !document.querySelector('input[aria-label="Goal name"]')`);
@@ -758,6 +783,47 @@ app.whenReady().then(async () => {
     assert.equal((await stored()).state.personalCalendar.name,'Shared calendar');
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
+    await button('Create new calendar', "document.querySelector('.goals-rail .personal-calendar')");
+    await type('input[aria-label="Calendar name"]','Work calendar');
+    await click('button[aria-label="Save calendar"]');
+    await waitFor(`!!document.querySelector('input[aria-label="Show Work calendar events"]')`);
+    await durable();
+    const newCalendar = (await stored()).state.additionalCalendars.find(group => group.name === 'Work calendar');
+    assert.ok(newCalendar);
+    await button('Create event');
+    await waitFor(`!!document.querySelector('.event-creator .event-card-properties select')`);
+    await run(`(() => {
+      const select = document.querySelector('.event-creator .event-card-properties select');
+      select.value = ${JSON.stringify(newCalendar.id)};
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await type('.event-creator input[name="title"]', 'Work calendar appointment');
+    await type('.event-creator input[name="date"]', cal.addDays(goalToday, 3));
+    await type('.event-creator input[name="start"]', '09:00');
+    await type('.event-creator input[name="end"]', '09:30');
+    await button('Save event', "document.querySelector('.event-creator')");
+    await durable();
+    assert.equal((await stored()).state.tasks.find(task => task.title === 'Work calendar appointment').calendarId, newCalendar.id);
+    const later = "document.querySelector('.goals-rail .goal-group.later')";
+    const laterOptions = '.goals-rail .later button[aria-label="Edit goal Renderer later goal"]';
+    const laterMenu = `${later}.querySelector('.calendar-group-menu')`;
+    assert.equal(await run(`${later}.querySelector('.calendar-visibility').disabled`), true);
+    assert.equal(await run(`document.querySelector(${JSON.stringify(laterOptions)}).textContent.trim()`), 'Edit');
+    await click(laterOptions);
+    assert.deepEqual(
+      await run(`[...${laterMenu}.querySelectorAll('button')].map(button => button.textContent.trim())`),
+      ['View goal details', 'Delete goal'],
+    );
+    await button('View goal details', laterMenu);
+    await waitFor(`document.querySelector('dialog[open]')?.textContent.includes('Saved for later')`);
+    await click('dialog[open] button[aria-label="Close dialog"]');
+    await click(laterOptions);
+    await button('Delete goal', laterMenu);
+    await durable();
+    assert.equal((await stored()).state.goals.some(goal => goal.id === 'renderer-later'), false);
+    await button('Undo', "document.querySelector('.undo-toast')");
+    await durable();
+    assert.equal((await stored()).state.goals.find(goal => goal.id === 'renderer-later').status, 'later');
     console.log('PASS renderer: Calendar and Active goals share rows; goal visibility persists, inline name/colour edits preserve tasks and Undo, details open, dirty editors are protected');
     assert.deepEqual(problems, []);
     exitCode = 0;

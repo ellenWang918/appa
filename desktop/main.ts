@@ -7,8 +7,8 @@ import { isAllowedExternal } from "./policy.js";
 import { errorMessage } from "../src/errors.js";
 import { createCredentialStore } from "../server/credential-store.js";
 
-app.setName("Appa");
-// Retain the original profile and installer identity across the Appa rename.
+app.setName("appa");
+// Retain the original profile and installer identity across the appa rename.
 const dataRoot = path.join(app.getPath("appData"), "AI Goal Calendar");
 mkdirSync(dataRoot, { recursive: true });
 app.setPath("userData", dataRoot);
@@ -49,7 +49,7 @@ else {
         height: 980,
         minWidth: 800,
         minHeight: 640,
-        title: "Appa",
+        title: "appa",
         backgroundColor: "#ffffff",
         show: false,
         autoHideMenuBar: true,
@@ -137,12 +137,12 @@ else {
                   openExternal("https://github.com/ellenWang918/appa"),
               },
               {
-                label: "About Appa",
+                label: "About appa",
                 click: () =>
                   dialog.showMessageBox(window, {
                     type: "info",
-                    title: "Appa",
-                    message: `Appa ${app.getVersion()}`,
+                    title: "appa",
+                    message: `appa ${app.getVersion()}`,
                     detail:
                       "A local, open-source personal planner. Connect your own eligible ChatGPT account for AI planning. Manual planning works offline. Calendar data is saved on this computer; use Settings → Backup to keep a copy.",
                   }),
@@ -154,7 +154,7 @@ else {
       window.once("ready-to-show", () => window.show());
       await window.loadURL(localRuntime.origin);
     } catch (error) {
-      dialog.showErrorBox("Appa could not start", errorMessage(error));
+      dialog.showErrorBox("appa could not start", errorMessage(error));
       app.quit();
     }
   });

@@ -5,7 +5,7 @@ import { createCalendarQueries } from "./calendarQueries";
 
 // Reuse one visible snapshot index across dates and transient UI updates.
 export function useCalendarQueries(state: CalendarState) {
-  const { tasks, goals, choices, eventSeries, personalCalendar } = state;
+  const { tasks, goals, choices, eventSeries, personalCalendar, additionalCalendars } = state;
   return useMemo(
     () =>
       createCalendarQueries(
@@ -16,8 +16,9 @@ export function useCalendarQueries(state: CalendarState) {
           choices,
           eventSeries,
           personalCalendar,
+          additionalCalendars,
         }),
       ),
-    [tasks, goals, choices, eventSeries, personalCalendar],
+    [tasks, goals, choices, eventSeries, personalCalendar, additionalCalendars],
   );
 }

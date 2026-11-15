@@ -4,6 +4,8 @@ import * as cal from "../dist/runtime/src/calendar.js";
 import {
   calendarSnapshot,
   createCalendarPersistence,
+  readCalendarBackup,
+  serializeCalendarBackup,
 } from "../dist/runtime/src/calendarPersistence.js";
 
 const today = cal.localDate("Australia/Brisbane");
@@ -146,4 +148,28 @@ test("Only durable calendar data is sent; Undo and recovery remain session-local
   assert.equal(snapshot.undo, null);
   assert.equal(snapshot.recovery, null);
   assert.ok(state.undo);
+});
+
+test("A populated calendar exports and imports without its Undo copy", () => {
+  const before = cal.blank(today);
+  before.tasks = Array.from({ length: 23_500 }, (_, index) => ({
+    id: `synthetic-${index}`,
+    goalId: null,
+    title: "Synthetic " + "x".repeat(160),
+    date: cal.addDays(today, -1 - Math.floor(index / 10)),
+    start: 0,
+    minutes: 1440,
+    slotId: `slot-${index}`,
+    dependsOn: [],
+    status: "done",
+    allDay: true,
+  }));
+  const state = cal.addTodo(before, "Keep this task");
+  assert.ok(Buffer.byteLength(JSON.stringify(state, null, 2)) > 20_000_000);
+  const backup = serializeCalendarBackup(state);
+  const restored = readCalendarBackup(backup, today);
+  assert.deepEqual(restored.tasks, state.tasks);
+  assert.deepEqual(restored.todos, state.todos);
+  assert.equal(restored.undo, null);
+  assert.ok(state.undo?.before.tasks.length);
 });

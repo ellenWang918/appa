@@ -10,6 +10,86 @@ const details = {
   repeat: "weekly",
 };
 
+test("Calendar creation assigns a free colour and persists separate calendars with Undo", () => {
+  const original = c.blank(today);
+  const created = c.createPersonalCalendar(original, " Work ");
+  const groups = c.personalCalendars(created);
+  assert.deepEqual(
+    groups.map((group) => group.name),
+    ["Personal tasks", "Work"],
+  );
+  assert.notEqual(groups[0].color, groups[1].color);
+  assert.throws(
+    () =>
+      c.createPersonalCalendar(created, "Duplicate colour", groups[1].color),
+    /already in use/,
+  );
+  assert.deepEqual(
+    c.personalCalendars(
+      c.validateBackup(JSON.parse(JSON.stringify(created)), today),
+    ),
+    groups,
+  );
+  assert.deepEqual(
+    c.personalCalendars(c.undoChange(created)),
+    c.personalCalendars(original),
+  );
+});
+
+test("Additional calendars own their events and repeat series independently", () => {
+  let state = c.createPersonalCalendar(c.blank(today), "Work");
+  const work = c.personalCalendars(state)[1];
+  state = c.createEvent(state, details, today);
+  state = c.createEvent(
+    state,
+    { ...details, title: "Shift", start: 660, calendarId: work.id },
+    today,
+  );
+  state = c.validateBackup(JSON.parse(JSON.stringify(state)), today);
+  const nextWeek = c.addDays(today, 7);
+  const workSlot = c
+    .slotsFor(state, nextWeek)
+    .find((slot) => slot.start === 660);
+  assert.equal(workSlot.tasks[0].calendarId, work.id);
+  assert.equal(c.slotGoalColor(state, workSlot), work.color);
+  const hidden = c.togglePersonalCalendar(state, work.id);
+  assert.deepEqual(
+    c
+      .slotsFor(c.calendarDisplayState(hidden), nextWeek)
+      .map(({ start }) => start),
+    [540],
+  );
+  assert.throws(
+    () =>
+      c.createEvent(
+        hidden,
+        { ...details, date: nextWeek, start: 660, repeat: "none" },
+        today,
+      ),
+    /overlaps/,
+  );
+  const renamed = c.editPersonalCalendar(state, "Job", work.color, work.id);
+  assert.equal(c.calendarForEvent(renamed, workSlot.tasks[0]).name, "Job");
+  const removed = c.deletePersonalCalendar(state, work.id);
+  assert.deepEqual(
+    removed.tasks.map(({ title }) => title),
+    ["Appointment"],
+  );
+  assert.deepEqual(
+    c.slotsFor(removed, nextWeek).map(({ start }) => start),
+    [540],
+  );
+  assert.deepEqual(c.undoChange(removed).tasks, state.tasks);
+  const withoutPrimary = c.deletePersonalCalendar(state);
+  assert.equal(c.defaultCalendarId(withoutPrimary), work.id);
+  const scheduled = c.createEvent(
+    withoutPrimary,
+    { ...details, repeat: "none" },
+    today,
+  );
+  assert.equal(scheduled.tasks.at(-1).calendarId, work.id);
+});
+
 test("Calendar visibility hides personal occurrences while preserving real reservations and goal tasks", () => {
   const state = c.createEvent(c.seed(today), details, today);
   const hidden = c.togglePersonalCalendar(state);

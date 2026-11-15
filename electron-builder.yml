@@ -1,5 +1,5 @@
 appId: com.ellenwang918.aigoalcalendar
-productName: Appa
+productName: appa
 asar: true
 electronDist: node_modules/electron/dist
 directories:
@@ -13,6 +13,7 @@ files:
   - third-party/**/*
   - "!**/*.map"
 win:
+  executableName: Appa
   icon: build/appa.ico
   target:
     - target: nsis
@@ -25,7 +26,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Appa
-  uninstallDisplayName: Appa
+  shortcutName: appa
+  uninstallDisplayName: appa
   deleteAppDataOnUninstall: false
 publish: null

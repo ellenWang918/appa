@@ -14,12 +14,45 @@ const add = (state, patch = {}) =>
 const reload = (state) =>
   c.validateBackup(JSON.parse(JSON.stringify(state)), today);
 
+test("Creating several events commits once and Undo removes the entire batch", () => {
+  const first = c.addTodo(c.blank(today), "Other work");
+  const next = c.createEvents(
+    first,
+    [appointment, { ...appointment, date: c.addDays(today, 1) }],
+    today,
+  );
+  assert.equal(next.revision, first.revision + 1);
+  assert.equal(new Set(next.tasks.map((task) => task.id)).size, 2);
+  assert.deepEqual(reload(next).tasks, next.tasks);
+  assert.deepEqual(c.undoChange(next).tasks, first.tasks);
+  assert.deepEqual(c.undoChange(next).todos, first.todos);
+});
+
+test("An overlap with the calendar or within the batch leaves the original state untouched", () => {
+  const state = add(c.blank(today));
+  const original = structuredClone(state);
+  const free = { ...appointment, date: c.addDays(today, 1) };
+  assert.throws(
+    () => c.createEvents(state, [free, appointment], today),
+    /overlaps/,
+  );
+  assert.throws(
+    () =>
+      c.createEvents(state, [free, { ...free, start: free.start + 30 }], today),
+    /overlaps/,
+  );
+  assert.deepEqual(state, original);
+});
+
 test("Reopening a completed repeating event keeps its date and repeat identity", () => {
   const original = add(c.blank(today), { repeat: "weekly" });
   const id = original.tasks[0].id;
   const completed = reload(c.completeTask(original, id, today));
   const reopened = c.reopenTask(completed, id);
-  assert.deepEqual(reopened.tasks[0], { ...completed.tasks[0], status: "pending" });
+  assert.deepEqual(reopened.tasks[0], {
+    ...completed.tasks[0],
+    status: "pending",
+  });
   assert.deepEqual(reopened.eventSeries, completed.eventSeries);
 });
 
@@ -28,7 +61,9 @@ test("Removing the date transfers a single repeating event occurrence to To do w
   const date = c.addDays(today, 7);
   const occurrence = c.slotsFor(original, date)[0].tasks[0];
   const next = c.unscheduleEvent(original, occurrence.id);
-  assert.deepEqual(next.todos, [{ id: occurrence.id, title: appointment.title, minutes: 120, done: false }]);
+  assert.deepEqual(next.todos, [
+    { id: occurrence.id, title: appointment.title, minutes: 120, done: false },
+  ]);
   assert.equal(c.slotsFor(next, date).length, 0);
   assert.equal(c.slotsFor(next, c.addDays(date, 7)).length, 1);
   assert.deepEqual(reload(next).todos, next.todos);

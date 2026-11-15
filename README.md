@@ -131,9 +131,11 @@ Application code uses strict TypeScript: React components in `.tsx`, scheduling 
 | Location | Responsibility |
 | --- | --- |
 | `src/App.tsx`, `src/useCalendarWorkspace.ts`, `src/useCalendarNavigation.ts` | Workspace composition, authoritative calendar changes, save recovery and date/view navigation |
-| `src/CalendarViews.tsx`, `src/CalendarTimeline.tsx`, `src/YearCalendar.tsx` | Calendar views with shared timeline and indexed year summaries |
-| `src/Dialogs.tsx`, `src/ui.tsx`, `src/GoalNavigation.tsx`, `src/ColorPicker.tsx` | Planning/settings/goal details and shared controls/navigation |
-| `src/TodoPanel.tsx`, `src/timelineDrag.ts`, `src/useTimelineResize.ts` | Undated tasks, calendar drag-and-drop and duration resizing |
+| `src/components/calendar/` | Calendar navigation and views, shared timeline, reservations and indexed year summaries |
+| `src/components/event-card/` | Event and task details, event creation, editing and shared scheduling fields |
+| `src/components/goals/`, `src/components/settings/`, `src/components/assistant/` | Goal planning and editing, workspace preferences and assistant interactions |
+| `src/components/ui/` | Shared labelled fields, dialogs, icon buttons, colour picker and feedback |
+| `src/components/workspace/`, `src/timelineDrag.ts`, `src/useTimelineResize.ts` | Workspace providers, panel layout, To do list, calendar drag and duration resizing |
 | `src/calendar.ts`, `src/calendarQueries.ts`, `src/calendarDates.ts`, `src/types.ts` | Scheduling, recurrence, indexed queries, date helpers, validation and shared contracts |
 | `src/goalPalette.ts`, `src/timeRange.ts` | Shared colour definitions and time-range conversion |
 | `src/styles.css` | Calendar layout, colours and responsive styles |

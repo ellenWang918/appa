@@ -14,6 +14,8 @@ import type {
   CalendarMove,
   Todo,
   TodoMutation,
+  PersonalCalendar,
+  SavedCalendar,
 } from "./types.js";
 import {
   DEFAULT_CALENDAR_PREFERENCES,
@@ -41,42 +43,100 @@ export {
 
 import { COLORS } from "./goalPalette.js";
 export { COLORS } from "./goalPalette.js";
+export const PERSONAL_CALENDAR_ID = "personal-calendar";
 export function personalCalendarFor(state: CalendarState) {
   return state.personalCalendar === undefined
     ? { name: "Personal tasks", color: "slate" as GoalColor, visible: true }
     : state.personalCalendar;
 }
-function unusedGroupColour(state: CalendarState, preferred?: GoalColor) {
-  const used = new Set(state.goals.map((goal) => goal.color));
+export function personalCalendars(state: CalendarState): SavedCalendar[] {
   const personal = personalCalendarFor(state);
-  if (personal) used.add(personal.color);
-  if (preferred && !used.has(preferred)) return preferred;
-  const colour = COLORS.find((candidate) => !used.has(candidate));
+  return personal
+    ? [{ id: PERSONAL_CALENDAR_ID, ...personal }, ...(state.additionalCalendars ?? [])]
+    : state.additionalCalendars ?? [];
+}
+export function calendarForEvent(
+  state: CalendarState,
+  event: { calendarId?: string },
+): PersonalCalendar | null | undefined {
+  return event.calendarId === undefined || event.calendarId === PERSONAL_CALENDAR_ID
+    ? personalCalendarFor(state)
+    : state.additionalCalendars?.find((group) => group.id === event.calendarId);
+}
+export function defaultCalendarId(state: CalendarState) {
+  return personalCalendarFor(state)
+    ? PERSONAL_CALENDAR_ID
+    : state.additionalCalendars?.[0]?.id ?? PERSONAL_CALENDAR_ID;
+}
+export function availableGroupColours(state: CalendarState) {
+  const used = new Set([
+    ...state.goals.map((goal) => goal.color),
+    ...personalCalendars(state).map((group) => group.color),
+  ]);
+  return COLORS.filter((color) => !used.has(color));
+}
+function unusedGroupColour(state: CalendarState, preferred?: GoalColor) {
+  const available = availableGroupColours(state);
+  if (preferred && available.includes(preferred)) return preferred;
+  const colour = available[0];
   if (!colour)
     throw new Error(
       "All colours are in use. Free a colour before creating another goal or calendar.",
     );
   return colour;
 }
+export function createPersonalCalendar(
+  state: CalendarState,
+  name: string,
+  color = unusedGroupColour(state, "slate"),
+) {
+  if (!name.trim() || name.trim().length > 120)
+    throw new Error("Enter a calendar name of 1–120 characters.");
+  if (!availableGroupColours(state).includes(color))
+    throw new Error("Choose a colour that is not already in use.");
+  const group = { name: name.trim(), color, visible: true };
+  const next = personalCalendars(state).length
+    ? { ...state, additionalCalendars: [...(state.additionalCalendars ?? []), { id: id(), ...group }] }
+    : { ...state, personalCalendar: group };
+  return commit(state, next, "Calendar created");
+}
 export function editPersonalCalendar(
   state: CalendarState,
   name: string,
   color: GoalColor,
+  calendarId = PERSONAL_CALENDAR_ID,
 ) {
-  const group = personalCalendarFor(state);
+  const group = calendarForEvent(state, { calendarId });
   if (!group) throw new Error("This calendar is no longer available.");
   if (!name.trim() || name.trim().length > 120)
     throw new Error("Enter a calendar name of 1–120 characters.");
   if (!COLORS.includes(color))
     throw new Error("Choose a valid calendar colour.");
   const next = copy(state);
-  next.personalCalendar = { ...group, name: name.trim(), color };
+  if (calendarId === PERSONAL_CALENDAR_ID)
+    next.personalCalendar = { ...group, name: name.trim(), color };
+  else
+    next.additionalCalendars = next.additionalCalendars?.map((item) =>
+      item.id === calendarId ? { ...item, name: name.trim(), color } : item,
+    );
   return commit(state, next, "Calendar updated");
 }
-export function togglePersonalCalendar(state: CalendarState) {
-  const group = personalCalendarFor(state);
+export function togglePersonalCalendar(state: CalendarState, calendarId = PERSONAL_CALENDAR_ID) {
+  const group = calendarForEvent(state, { calendarId });
   if (!group) return state;
+  if (calendarId !== PERSONAL_CALENDAR_ID)
+    return {
+      ...state,
+      additionalCalendars: state.additionalCalendars?.map((item) =>
+        item.id === calendarId ? { ...item, visible: !item.visible } : item,
+      ),
+    };
   return { ...state, personalCalendar: { ...group, visible: !group.visible } };
+}
+export function revealEventCalendar(state: CalendarState, event: { calendarId?: string }) {
+  return calendarForEvent(state, event)?.visible === false
+    ? togglePersonalCalendar(state, event.calendarId)
+    : state;
 }
 export function toggleGoalVisibility(state: CalendarState, goalId: string) {
   if (!state.goals.some((goal) => goal.id === goalId)) return state;
@@ -104,31 +164,40 @@ export function editGoalCalendar(
   goal.color = color;
   return commit(state, next, "Goal updated");
 }
-export function deletePersonalCalendar(state: CalendarState) {
+export function deletePersonalCalendar(state: CalendarState, calendarId = PERSONAL_CALENDAR_ID) {
   const next = copy(state);
+  const belongs = (task: Task) =>
+    task.goalId === null && (task.calendarId ?? PERSONAL_CALENDAR_ID) === calendarId;
   const ids = new Set(
-    next.tasks.filter((task) => task.goalId === null).map((task) => task.id),
+    next.tasks.filter(belongs).map((task) => task.id),
   );
-  next.tasks = next.tasks.filter((task) => task.goalId !== null);
-  next.eventSeries = [];
-  next.personalCalendar = null;
+  next.tasks = next.tasks.filter((task) => !belongs(task));
+  next.eventSeries = (next.eventSeries ?? []).filter(
+    (series) => (series.calendarId ?? PERSONAL_CALENDAR_ID) !== calendarId,
+  );
+  if (calendarId === PERSONAL_CALENDAR_ID) next.personalCalendar = null;
+  else next.additionalCalendars = next.additionalCalendars?.filter((group) => group.id !== calendarId);
   for (const [key, value] of Object.entries(next.choices))
     if (ids.has(value)) delete next.choices[key];
   return commit(state, next, "Calendar deleted");
 }
 export function calendarDisplayState(state: CalendarState): CalendarState {
-  const personalHidden = personalCalendarFor(state)?.visible === false;
+  const hiddenCalendars = new Set(personalCalendars(state).filter((group) => !group.visible).map((group) => group.id));
   const hiddenGoals = new Set(
     state.goals.filter((goal) => goal.visible === false).map((goal) => goal.id),
   );
-  if (!personalHidden && !hiddenGoals.size) return state;
+  if (!hiddenCalendars.size && !hiddenGoals.size) return state;
   return {
     ...state,
     goals: state.goals.filter((goal) => !hiddenGoals.has(goal.id)),
     tasks: state.tasks.filter((task) =>
-      task.goalId === null ? !personalHidden : !hiddenGoals.has(task.goalId),
+      task.goalId === null
+        ? !hiddenCalendars.has(task.calendarId ?? PERSONAL_CALENDAR_ID)
+        : !hiddenGoals.has(task.goalId),
     ),
-    ...(personalHidden ? { eventSeries: [] } : {}),
+    ...(hiddenCalendars.size && state.eventSeries
+      ? { eventSeries: state.eventSeries.filter((series) => !hiddenCalendars.has(series.calendarId ?? PERSONAL_CALENDAR_ID)) }
+      : {}),
   };
 }
 export const availableHours = (settings: Settings) =>
@@ -304,8 +373,8 @@ export const isBlocked = (state: CalendarState, task: Task) =>
 export const goalFor = (state: CalendarState, task: Task) =>
   state.goals.find((g) => g.id === task.goalId);
 export function slotGoalColor(state: CalendarState, slot: Slot) {
-  if (slot.tasks.every((task) => task.goalId === null))
-    return personalCalendarFor(state)?.color;
+  if (slot.tasks[0]?.goalId === null)
+    return calendarForEvent(state, slot.tasks[0])?.color;
   if (slot.chosen) return goalFor(state, slot.chosen)?.color;
   const goalId = slot.tasks[0]?.goalId;
   if (goalId == null || slot.tasks.some((task) => task.goalId !== goalId))
@@ -505,7 +574,7 @@ export function applyCalendarMoves(
       task.minutes !== move.minutes ||
       !!task.allDay !== move.allDay
     )
-      throw new Error("The calendar changed. Ask Appa for a fresh proposal.");
+      throw new Error("The calendar changed. Ask appa for a fresh proposal.");
     if (
       !validDate(move.toDate) ||
       move.toDate < today ||
@@ -744,6 +813,7 @@ function attachEventSeries(
   const details = eventDetails(edit);
   const series: EventSeries = {
     id: id(),
+    ...(task.calendarId ? { calendarId: task.calendarId } : {}),
     repeat,
     anchor: edit.date,
     title: details.title,
@@ -862,6 +932,7 @@ function validateEventSeries(input: unknown): EventSeries[] | undefined {
       throw new Error("The backup contains an invalid event repeat.");
     return {
       id: value.id,
+      ...(value.calendarId !== undefined ? { calendarId: value.calendarId } : {}),
       repeat: value.repeat,
       anchor: value.anchor,
       title: value.title,
@@ -882,30 +953,54 @@ export function createEvent(
   event: TaskEdit,
   today = localDate(state.settings.timezone),
 ) {
+  return createEvents(state, [event], today);
+}
+
+export function createEvents(
+  state: CalendarState,
+  events: readonly TaskEdit[],
+  today = localDate(state.settings.timezone),
+) {
+  if (!events.length) return state;
+  const next = copy(state);
+  for (const event of events) appendEvent(next, event);
+  if (events.some(({ repeat }) => repeat && repeat !== "none"))
+    validateRepeatConflicts(next, today);
+  return commit(state, next, events.length === 1 ? "Event created" : "Events created");
+}
+
+function appendEvent(next: CalendarState, event: TaskEdit) {
   if (typeof event.title === "string" && !event.title.trim())
     event = { ...event, title: "New event" };
-  validateEvent(state, event);
-  const next = copy(state);
-  if (!personalCalendarFor(next))
+  const newCalendarColour = validateNewEvent(next, event);
+  const calendarId = event.calendarId ?? defaultCalendarId(next);
+  if (newCalendarColour)
     next.personalCalendar = {
       name: "Personal tasks",
-      color: unusedGroupColour(state, "slate"),
+      color: newCalendarColour,
       visible: true,
     };
   const task: Task = {
     ...eventDetails(event),
     id: id(),
     goalId: null,
+    ...(calendarId !== PERSONAL_CALENDAR_ID ? { calendarId } : {}),
     slotId: id(),
     dependsOn: [],
     status: "pending",
   };
   next.tasks.push(task);
-  if (event.repeat && event.repeat !== "none") {
+  if (event.repeat && event.repeat !== "none")
     attachEventSeries(next, task, event, event.repeat);
-    validateRepeatConflicts(next, today);
-  }
-  return commit(state, next, "Event created");
+}
+
+function validateNewEvent(state: CalendarState, event: TaskEdit) {
+  validateEvent(state, event);
+  const calendarId = event.calendarId ?? defaultCalendarId(state);
+  if (calendarForEvent(state, { calendarId })) return;
+  if (calendarId !== PERSONAL_CALENDAR_ID || state.additionalCalendars?.length)
+    throw new Error("This calendar is no longer available.");
+  return unusedGroupColour(state, "slate");
 }
 
 export function removeEvent(state: CalendarState, eventId: string) {
@@ -1061,6 +1156,35 @@ export function applyTodoMutations(
   validateBackup(next, today);
   return commit(state, next, "To do list updated");
 }
+function todoEventDetails(
+  state: CalendarState,
+  todoId: string,
+  date: string,
+  start: number,
+  allDay: boolean,
+  details?: TaskEdit,
+): TaskEdit {
+  const todo = state.todos?.find((item) => item.id === todoId);
+  if (!todo || todo.done)
+    throw new Error("Only unfinished to dos can be scheduled.");
+  return details ?? {
+    title: todo.title,
+    date,
+    start: allDay ? 0 : start,
+    minutes: allDay ? 1440 : todo.minutes,
+    ...(allDay ? { allDay: true } : {}),
+  };
+}
+
+export function validateTodoPlacement(
+  state: CalendarState,
+  todoId: string,
+  date: string,
+  start: number,
+) {
+  validateNewEvent(state, todoEventDetails(state, todoId, date, start, false));
+}
+
 export function scheduleTodo(
   state: CalendarState,
   todoId: string,
@@ -1070,25 +1194,15 @@ export function scheduleTodo(
   allDay = false,
   details?: TaskEdit,
 ) {
-  const todo = state.todos?.find((item) => item.id === todoId);
-  if (!todo || todo.done)
-    throw new Error("Only unfinished to dos can be scheduled.");
   const next = createEvent(
     state,
-    details ?? {
-      title: todo.title,
-      date,
-      start: allDay ? 0 : start,
-      minutes: allDay ? 1440 : todo.minutes,
-      ...(allDay ? { allDay: true } : {}),
-    },
+    todoEventDetails(state, todoId, date, start, allDay, details),
     today,
   );
-  next.tasks[next.tasks.length - 1].id = todo.id;
+  next.tasks[next.tasks.length - 1].id = todoId;
   next.todos = next.todos?.filter((item) => item.id !== todoId);
-  if (next.personalCalendar) next.personalCalendar.visible = true;
   next.undo!.label = "To do scheduled";
-  return next;
+  return revealEventCalendar(next, next.tasks[next.tasks.length - 1]);
 }
 export function selectChoice(
   state: CalendarState,
@@ -1876,7 +1990,28 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
   if (new Set(goals.map((g) => g.id)).size !== goals.length)
     throw new Error("The backup has duplicate goals.");
   validateRecurringHours(goals, settings);
+  const additionalCalendars = raw.additionalCalendars;
+  if (
+    additionalCalendars !== undefined &&
+    (!Array.isArray(additionalCalendars) ||
+      additionalCalendars.some((group) =>
+        !group ||
+        typeof group.id !== "string" ||
+        !group.id ||
+        group.id === PERSONAL_CALENDAR_ID ||
+        typeof group.name !== "string" ||
+        !group.name.trim() ||
+        group.name.length > 120 ||
+        !COLORS.includes(group.color) ||
+        typeof group.visible !== "boolean",
+      ) ||
+      new Set(additionalCalendars.map(({ id }) => id)).size !== additionalCalendars.length)
+  )
+    throw new Error("The backup contains an invalid calendar.");
+  const additionalIds = new Set(additionalCalendars?.map(({ id }) => id));
   const eventSeries = validateEventSeries(raw.eventSeries);
+  if (eventSeries?.some((series) => series.calendarId !== undefined && !additionalIds.has(series.calendarId)))
+    throw new Error("The backup contains an invalid event calendar.");
   const goalById = new Map(goals.map((goal) => [goal.id, goal]));
   const seriesById = new Map(eventSeries?.map((series) => [series.id, series]));
   const slotOwners = new Map<string, Set<string>>();
@@ -1891,6 +2026,7 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     if (
       typeof t.id !== "string" ||
       (t.goalId !== null && !goalById.has(t.goalId)) ||
+      (t.calendarId !== undefined && (t.goalId !== null || !additionalIds.has(t.calendarId))) ||
       typeof t.title !== "string" ||
       !t.title.trim() ||
       t.title.length > 180 ||
@@ -1916,6 +2052,7 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
       if (
         t.goalId !== null ||
         !series ||
+        series.calendarId !== t.calendarId ||
         !validDate(t.eventOccurrenceDate) ||
         !isEventOccurrence(series, t.eventOccurrenceDate)
       )
@@ -1940,6 +2077,7 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     return {
       id: t.id,
       goalId: t.goalId,
+      ...(t.calendarId !== undefined ? { calendarId: t.calendarId } : {}),
       title: t.title,
       minutes: t.minutes,
       date: t.date,
@@ -1998,6 +2136,9 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
   const next: CalendarState = {
     ...(raw.personalCalendar !== undefined
       ? { personalCalendar: copy(raw.personalCalendar) }
+      : {}),
+    ...(additionalCalendars !== undefined
+      ? { additionalCalendars: additionalCalendars.map(({ id, name, color, visible }) => ({ id, name, color, visible })) }
       : {}),
     version: 1,
     revision: Number.isInteger(raw.revision) ? raw.revision : 0,

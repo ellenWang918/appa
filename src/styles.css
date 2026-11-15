@@ -1294,14 +1294,15 @@ input[type="date"] {
   font-size: 12px;
   line-height: 1.6;
 }
-.event-schedule-toggle {
+.event-creator .event-schedule-toggle {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 4px 0 16px;
-  font-size: 13px;
+  min-height: 28px;
 }
-.event-schedule-toggle input {
+.event-creator .event-schedule-toggle input {
+  width: auto;
+  margin: 0;
   accent-color: #44444a;
 }
 .settings-autosave {
@@ -1506,7 +1507,7 @@ input[type="date"] {
   color: var(--muted);
   font-weight: var(--weight-semibold);
 }
-.calendar-group-item[data-group-kind="goal"] + .create-goal-link {
+.calendar-group-item + .create-goal-link {
   margin-top: 8px;
 }
 .create-goal-link svg {
@@ -1823,21 +1824,6 @@ input[type="date"] {
 .calendar-event.calendar-draft {
   min-height: 20px;
 }
-.event-creator .event-creator-heading {
-  margin-bottom: 18px;
-  padding-right: 24px;
-}
-.event-creator .field {
-  margin-bottom: 14px;
-  gap: 6px;
-}
-.event-creator .two-fields {
-  gap: 10px;
-}
-.event-creator .field input {
-  padding: 9px 10px;
-}
-.event-creator .repeat-field select,
 .task-card-editor .repeat-field select {
   padding: 9px 10px;
   font-size: var(--text-body);
@@ -3173,6 +3159,10 @@ input[type="date"] {
   padding-inline: var(--event-card-inset) 12px;
   font-weight: var(--weight-semibold);
 }
+.event-card-header h2 {
+  margin: 0;
+  font: inherit;
+}
 .event-card-header-actions {
   display: flex;
   align-items: center;
@@ -3335,6 +3325,9 @@ input[type="date"] {
 .task-card-editor .repeat-field {
   margin: 0;
 }
+.event-creator .all-day-toggle {
+  margin-block: 4px;
+}
 .task-card-footer > .inline-error {
   margin-bottom: 10px;
 }
@@ -3438,6 +3431,11 @@ input[type="date"] {
 .calendar-colour-trigger {
   background: var(--goal-accent);
 }
+.calendar-visibility:disabled {
+  border-color: #a9a9b1;
+  background: #e8e8ec;
+  cursor: default;
+}
 .calendar-visibility:checked::after {
   content: "";
   display: block;
@@ -3449,7 +3447,6 @@ input[type="date"] {
 }
 .calendar-group-menu-trigger,
 .calendar-inline-action {
-  width: 24px;
   height: 28px;
   display: inline-flex;
   align-items: center;
@@ -3457,8 +3454,18 @@ input[type="date"] {
   flex: none;
   border-radius: 4px;
 }
+.calendar-inline-action {
+  width: 24px;
+}
 .calendar-group-menu-trigger {
   opacity: 0;
+  padding-inline: 6px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.calendar-group-menu-trigger:hover {
+  color: var(--ink);
 }
 .calendar-group-row:hover .calendar-group-menu-trigger,
 .calendar-group-row:focus-within .calendar-group-menu-trigger,
@@ -3688,8 +3695,12 @@ input[type="date"] {
   border-top: 1px solid #e7e7ea;
   border-radius: 0 0 8px 8px;
 }
+.floating-chat.active,
 .floating-chat:focus-within {
-  border-color: #bdbdc3;
+  outline: 2px solid var(--accent);
+}
+.composer-brand {
+  flex: none;
 }
 .inline-event-input {
   flex: 1;

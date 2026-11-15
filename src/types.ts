@@ -5,8 +5,17 @@ export type TimelineResizeEdge = "start" | "end";
 export type EventRepeat =
   "daily" | "weekly" | "fortnightly" | "monthly" | "yearly";
 export type EventRepeatChoice = EventRepeat | "none";
+export interface PersonalCalendar {
+  name: string;
+  color: GoalColor;
+  visible: boolean;
+}
+export interface SavedCalendar extends PersonalCalendar {
+  id: string;
+}
 export interface EventSeries {
   id: string;
+  calendarId?: string;
   repeat: EventRepeat;
   anchor: string;
   until?: string;
@@ -73,6 +82,7 @@ export interface Goal {
 }
 export interface Task {
   id: string;
+  calendarId?: string;
   // null identifies a standalone event with a fixed date and time.
   goalId: string | null;
   title: string;
@@ -99,6 +109,7 @@ export interface Slot {
 }
 export interface TaskEdit {
   title: string;
+  calendarId?: string;
   date: string;
   start: number;
   minutes: number;
@@ -157,11 +168,8 @@ export interface RecoveryChange {
   status: TaskStatus;
 }
 export interface CalendarState {
-  personalCalendar?: {
-    name: string;
-    color: GoalColor;
-    visible: boolean;
-  } | null;
+  personalCalendar?: PersonalCalendar | null;
+  additionalCalendars?: SavedCalendar[];
   version: 1;
   revision: number;
   sample: boolean;
@@ -206,7 +214,9 @@ export interface SessionResponse {
   signOutPending?: boolean;
 }
 export interface ApiRequests {
+  "local-session": undefined;
   "calendar/load": { scope: string };
+  "calendar/recovery": { scope: string };
   "calendar/bootstrap": {
     scope: string;
     legacy: unknown;
@@ -235,7 +245,9 @@ export interface ApiRequests {
   plan: { intention: string; model?: string };
 }
 export interface ApiResponses {
+  "local-session": { csrf: string };
   "calendar/load": StoredCalendar;
+  "calendar/recovery": { snapshot: CalendarRecoverySnapshot | null };
   "calendar/bootstrap": StoredCalendar;
   "calendar/save": StoredCalendar;
   assistant: AssistantResult;
@@ -254,6 +266,11 @@ export interface StoredCalendar {
   state: CalendarState | null;
   storageVersion: number;
   needsRecovery?: boolean;
+}
+
+export interface CalendarRecoverySnapshot {
+  state: CalendarState;
+  savedAt: string;
 }
 export interface CalendarReference {
   id: string;

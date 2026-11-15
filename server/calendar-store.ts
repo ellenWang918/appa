@@ -2,10 +2,17 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { CalendarState, StoredCalendar, Task } from "../src/types.js";
-import { validateBackup } from "../src/calendar.js";
+import type {
+  CalendarRecoverySnapshot,
+  CalendarState,
+  StoredCalendar,
+  Task,
+} from "../src/types.js";
+import { calendarForEvent, validateBackup } from "../src/calendar.js";
 
 export class CalendarConflict extends Error {}
+const historyByteBudget = 32 * 1024 * 1024;
+const historyCountLimit = 100;
 export function calendarScope(value: unknown) {
   if (value !== "main" && value !== "reference")
     throw new Error("Choose a valid calendar workspace.");
@@ -25,20 +32,51 @@ export function openCalendarStore(directory: string) {
     CREATE INDEX IF NOT EXISTS event_date ON event(scope,date,start);
     CREATE TABLE IF NOT EXISTS goal (scope TEXT NOT NULL REFERENCES workspace(scope), id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(scope,id));
     CREATE TABLE IF NOT EXISTS event_series (scope TEXT NOT NULL REFERENCES workspace(scope), id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(scope,id));
-    CREATE TABLE IF NOT EXISTS change_history (id INTEGER PRIMARY KEY, scope TEXT NOT NULL, previous_state TEXT NOT NULL, created TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS change_history (id INTEGER PRIMARY KEY, scope TEXT NOT NULL, previous_state TEXT NOT NULL, created TEXT NOT NULL, byte_size INTEGER);
+    CREATE INDEX IF NOT EXISTS change_history_scope ON change_history(scope, id);
     CREATE TABLE IF NOT EXISTS proposal (id TEXT PRIMARY KEY, scope TEXT NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, expires INTEGER NOT NULL);
     PRAGMA user_version=1;
+  `);
+  const historyColumns = db.prepare("PRAGMA table_info(change_history)").all();
+  if (!historyColumns.some(({ name }) => name === "byte_size"))
+    db.exec("ALTER TABLE change_history ADD COLUMN byte_size INTEGER");
+  const backfillHistorySizes = db.prepare(
+    "UPDATE change_history SET byte_size = length(CAST(previous_state AS BLOB)) WHERE scope=? AND byte_size IS NULL",
+  );
+  // Keep the most recent checkpoint even if one calendar exceeds the budget.
+  const pruneHistory = db.prepare(`
+    WITH hourly AS (
+      SELECT id,
+             row_number() OVER (PARTITION BY substr(created, 1, 13) ORDER BY id DESC) AS hour_rank
+      FROM change_history WHERE scope=?
+    ),
+    ranked AS (
+      SELECT history.id, row_number() OVER (ORDER BY history.id DESC) AS newest,
+             sum(coalesce(history.byte_size, length(CAST(history.previous_state AS BLOB))))
+               OVER (ORDER BY history.id DESC ROWS UNBOUNDED PRECEDING) AS retained_bytes
+      FROM hourly JOIN change_history AS history ON history.id=hourly.id
+      WHERE hourly.hour_rank=1
+    )
+    DELETE FROM change_history
+    WHERE scope=? AND id NOT IN (
+      SELECT id FROM ranked WHERE newest=1 OR (newest<=? AND retained_bytes<=?)
+    )
   `);
   function load(scope: string): StoredCalendar {
     const row = db
       .prepare("SELECT version,state FROM workspace WHERE scope=?")
       .get(scope);
-    return row
-      ? {
-          storageVersion: Number(row.version),
-          state: validateBackup(JSON.parse(String(row.state))),
-        }
-      : { storageVersion: 0, state: null };
+    if (!row) return { storageVersion: 0, state: null };
+    try {
+      return {
+        storageVersion: Number(row.version),
+        state: validateBackup(JSON.parse(String(row.state))),
+      };
+    } catch {
+      throw new Error(
+        "The saved calendar could not be read. You can export an earlier recovery snapshot.",
+      );
+    }
   }
   function save(
     scope: string,
@@ -58,10 +96,23 @@ export function openCalendarStore(directory: string) {
         throw new CalendarConflict(
           "The calendar changed in another window. Export your current work, then reload before trying again.",
         );
-      if (previous)
-        db.prepare(
-          "INSERT INTO change_history(scope,previous_state,created) VALUES (?,?,?)",
-        ).run(scope, String(previous.state), new Date().toISOString());
+      const previousState = previous ? String(previous.state) : undefined;
+      const before = previousState
+        ? (JSON.parse(previousState) as CalendarState)
+        : undefined;
+      if (previousState) {
+        const created = new Date().toISOString();
+        const latest = db.prepare(
+          "SELECT created FROM change_history WHERE scope=? ORDER BY id DESC LIMIT 1",
+        ).get(scope);
+        if (
+          before?.revision !== state.revision ||
+          String(latest?.created ?? "").slice(0, 13) !== created.slice(0, 13)
+        )
+          db.prepare(
+            "INSERT INTO change_history(scope,previous_state,created,byte_size) VALUES (?,?,?,?)",
+          ).run(scope, previousState, created, Buffer.byteLength(previousState));
+      }
       const version = expectedVersion + 1;
       db.prepare(
         "INSERT INTO workspace(scope,version,state) VALUES (?,?,?) ON CONFLICT(scope) DO UPDATE SET version=excluded.version,state=excluded.state",
@@ -74,9 +125,6 @@ export function openCalendarStore(directory: string) {
           typeof migration === "string" ? migration : JSON.stringify(migration),
           new Date().toISOString(),
         );
-      const before = previous
-        ? (JSON.parse(String(previous.state)) as CalendarState)
-        : undefined;
       const previousGoals = new Map(
         before?.goals.map((goal) => [goal.id, goal.name]),
       );
@@ -86,15 +134,15 @@ export function openCalendarStore(directory: string) {
       const eventRow = (
         task: Task,
         goals: Map<string, string>,
-        calendarName?: string,
+        source: CalendarState,
       ) => ({
         data: JSON.stringify(task),
-        search: `${task.title} ${(task.goalId === null ? undefined : goals.get(task.goalId)) ?? calendarName ?? ""}`,
+        search: `${task.title} ${(task.goalId === null ? calendarForEvent(source, task)?.name : goals.get(task.goalId)) ?? ""}`,
       });
       const oldEvents = new Map(
         before?.tasks.map((task) => [
           task.id,
-          eventRow(task, previousGoals, before?.personalCalendar?.name),
+          eventRow(task, previousGoals, before),
         ]),
       );
       const newIds = new Set(state.tasks.map((task) => task.id));
@@ -107,7 +155,7 @@ export function openCalendarStore(directory: string) {
         "INSERT INTO event(scope,id,date,start,search_text,data) VALUES (?,?,?,?,?,?) ON CONFLICT(scope,id) DO UPDATE SET date=excluded.date,start=excluded.start,search_text=excluded.search_text,data=excluded.data",
       );
       for (const task of state.tasks) {
-        const row = eventRow(task, nextGoals, state.personalCalendar?.name);
+        const row = eventRow(task, nextGoals, state);
         const old = oldEvents.get(task.id);
         if (old?.data !== row.data || old?.search !== row.search)
           insertEvent.run(
@@ -147,9 +195,8 @@ export function openCalendarStore(directory: string) {
         before?.eventSeries ?? [],
         state.eventSeries ?? [],
       );
-      db.prepare(
-        "DELETE FROM change_history WHERE scope=? AND id NOT IN (SELECT id FROM change_history WHERE scope=? ORDER BY id DESC LIMIT 100)",
-      ).run(scope, scope);
+      pruneHistory.run(scope, scope, historyCountLimit, historyByteBudget);
+      backfillHistorySizes.run(scope);
       db.exec("COMMIT");
       return { state, storageVersion: version };
     } catch (error) {
@@ -160,6 +207,21 @@ export function openCalendarStore(directory: string) {
   return {
     load,
     save,
+    latestRecovery(scope: string): CalendarRecoverySnapshot | null {
+      const checkpoints = db.prepare(
+        "SELECT previous_state, created FROM change_history WHERE scope=? ORDER BY id DESC",
+      ).iterate(scope);
+      for (const checkpoint of checkpoints) {
+        try {
+          const savedAt = new Date(String(checkpoint.created)).toISOString();
+          const state = validateBackup(JSON.parse(String(checkpoint.previous_state)));
+          return { state, savedAt };
+        } catch {
+          // Individual damaged checkpoints do not prevent exporting an older one.
+        }
+      }
+      return null;
+    },
     bootstrap(
       scope: string,
       legacy: unknown,
@@ -210,11 +272,11 @@ export function openCalendarStore(directory: string) {
         .get(id, scope, kind, Date.now());
       if (!row)
         throw new Error(
-          "This proposal expired. Ask Appa for a fresh proposal.",
+          "This proposal expired. Ask appa for a fresh proposal.",
         );
       if (Number(row.version) !== load(scope).storageVersion)
         throw new CalendarConflict(
-          "The calendar changed since this proposal. Ask Appa to prepare new times before applying changes.",
+          "The calendar changed since this proposal. Ask appa to prepare new times before applying changes.",
         );
       return {
         data: JSON.parse(String(row.data)) as unknown,

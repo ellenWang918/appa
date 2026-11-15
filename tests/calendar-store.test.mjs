@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
 import { openCalendarStore } from "../dist/runtime/server/calendar-store.js";
+import { createChatgptService } from "../dist/runtime/server/chatgpt.js";
 import * as c from "../dist/runtime/src/calendar.js";
 import {
   retrieveCalendar,
@@ -32,6 +34,124 @@ async function fixture(t) {
   };
 }
 const today = c.localDate("Australia/Brisbane");
+
+async function localServiceFixture(t, registration, options = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "appa-local-session-test-"));
+  const file = path.join(root, "registrations.json");
+  const service = createChatgptService(options);
+  t.after(async () => {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(file, registration);
+  await service.initialize(root);
+  let cookie;
+  let csrf;
+  async function request(endpoint, payload, sendCsrf = true) {
+    const req = Readable.from(payload ? [JSON.stringify(payload)] : []);
+    req.url = "/api/" + endpoint;
+    req.method = payload ? "POST" : "GET";
+    req.headers = {
+      host: "127.0.0.1",
+      cookie,
+      "x-calendar-csrf": sendCsrf ? csrf : undefined,
+    };
+    let status;
+    let result;
+    await service.handle(req, {
+      setHeader(name, value) {
+        if (name === "Set-Cookie") cookie = value.split(";")[0];
+      },
+      writeHead(code) {
+        status = code;
+      },
+      end(body) {
+        result = JSON.parse(body);
+      },
+    }, () => assert.fail("Unexpected route fallback"));
+    if (result?.csrf) csrf = result.csrf;
+    return { status, result };
+  }
+  return { root, file, request };
+}
+
+test("Local calendar saves and recovery work with a damaged ChatGPT registration", async (t) => {
+  const damaged = "{invalid registration";
+  const { file, root, request } = await localServiceFixture(t, damaged);
+  assert.equal((await request("local-session")).status, 200);
+  const state = c.addTodo(c.blank(today), "Offline task");
+  const bootstrap = await request("calendar/bootstrap", { scope: "main", legacy: state });
+  assert.equal(bootstrap.status, 200);
+  const saved = await request("calendar/save", {
+    scope: "main",
+    state: c.addTodo(state, "Second task"),
+    expectedVersion: bootstrap.result.storageVersion,
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.result.state.todos.map((todo) => todo.title), ["Offline task", "Second task"]);
+  const accountStatus = await request("session");
+  assert.equal(accountStatus.result.connected, false);
+  assert.match(accountStatus.result.notice, /registration could not be read/);
+  assert.equal((await request("auth/start", { accountId: null })).status, 400);
+  assert.equal(await readFile(file, "utf8"), damaged);
+  const db = new DatabaseSync(path.join(root, "calendar.sqlite"));
+  try {
+    db.exec("UPDATE workspace SET state='invalid json' WHERE scope='main'");
+  } finally {
+    db.close();
+  }
+  assert.equal((await request("calendar/bootstrap", { scope: "main", legacy: state })).status, 400);
+  assert.equal((await request("calendar/recovery", { scope: "main" }, false)).status, 403);
+  const recovery = await request("calendar/recovery", { scope: "main" });
+  assert.equal(recovery.status, 200);
+  assert.deepEqual(recovery.result.snapshot.state.todos, state.todos);
+});
+
+test("A delayed ChatGPT renewal does not delay the local calendar session", async (t) => {
+  const account = { id: "synthetic-id", label: "Synthetic", subject: "synthetic-subject" };
+  const hostId = "synthetic-host";
+  let release;
+  let startDiscovery;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  const discovering = new Promise((resolve) => { startDiscovery = resolve; });
+  const { request } = await localServiceFixture(
+    t,
+    JSON.stringify({ hostId, accounts: [account] }),
+    {
+      credentialStore: {
+        async load() {
+          return {
+            hostId,
+            account,
+            credentials: {
+              client_id: account.id,
+              subject: account.subject,
+              access_token: "fake-access",
+              refresh_token: "fake-refresh",
+              expiresAt: 0,
+            },
+          };
+        },
+      },
+      requestFetch() {
+        startDiscovery();
+        return waiting;
+      },
+    },
+  );
+  assert.equal((await request("local-session")).status, 200);
+  const accountRequest = request("session");
+  try {
+    await discovering;
+    const local = await request("calendar/bootstrap", { scope: "main", legacy: c.blank(today) });
+    assert.equal(local.status, 200);
+    assert.equal((await request("local-session")).status, 200);
+  } finally {
+    release(new Response(null, { status: 503 }));
+    await accountRequest;
+  }
+});
+
 test("Incremental projections retain search correctness across drafts, renames, edits and deletion", async (t) => {
   const f = await fixture(t);
   let state = c.createEvent(
@@ -162,6 +282,59 @@ test("SQLite rejects stale writes and invalid imports without changing data or i
       .length,
     0,
   );
+});
+
+test("Recovery exports the newest valid scoped checkpoint without changing a damaged current row", async (t) => {
+  const f = await fixture(t);
+  const before = c.addTodo(c.blank(today), "Checkpoint task");
+  f.store.save("main", before, 0);
+  f.store.save("main", c.addTodo(before, "Later task"), 1);
+  const db = new DatabaseSync(path.join(f.root, "calendar.sqlite"));
+  try {
+    db.exec("UPDATE workspace SET state='invalid json' WHERE scope='main'");
+    db.prepare("INSERT INTO change_history(scope,previous_state,created) VALUES (?,?,?)")
+      .run("main", "invalid checkpoint", new Date().toISOString());
+    assert.throws(() => f.store.bootstrap("main", c.blank(today)), /saved calendar could not be read/);
+    assert.equal(f.store.latestRecovery("reference"), null);
+    const snapshot = f.store.latestRecovery("main");
+    assert.equal(new Date(snapshot.savedAt).toISOString(), snapshot.savedAt);
+    assert.deepEqual(snapshot.state.todos, before.todos);
+    assert.equal(snapshot.state.undo, null);
+    assert.equal(db.prepare("SELECT state FROM workspace WHERE scope='main'").get().state, "invalid json");
+  } finally {
+    db.close();
+  }
+});
+
+test("Recovery history coalesces draft saves and prunes old rows by bytes", async (t) => {
+  const f = await fixture(t);
+  let state = c.blank(today);
+  let version = f.store.save("main", state, 0).storageVersion;
+  for (const intention of ["Draft one", "Draft two", "Draft three"]) {
+    state = { ...state, draft: { intention, plan: null } };
+    version = f.store.save("main", state, version).storageVersion;
+  }
+  const db = new DatabaseSync(path.join(f.root, "calendar.sqlite"));
+  try {
+    db.exec("ALTER TABLE change_history DROP COLUMN byte_size");
+    f.reopen();
+    const history = () => db.prepare(
+      "SELECT count(*) AS count, sum(byte_size) AS bytes FROM change_history WHERE scope='main'",
+    ).get();
+    assert.equal(history().count, 1);
+    const addOld = db.prepare(
+      "INSERT INTO change_history(scope,previous_state,created) VALUES ('main', CAST(zeroblob(?) AS TEXT), ?)",
+    );
+    addOld.run(18 * 1024 * 1024, "2020-01-01T00:00:00.000Z");
+    addOld.run(18 * 1024 * 1024, "2020-01-01T01:00:00.000Z");
+    f.store.save("main", c.addTodo(state, "New task"), version);
+    assert.equal(history().count, 2);
+    assert.ok(history().bytes < 32 * 1024 * 1024);
+    assert.equal(f.store.latestRecovery("main").state.draft.intention, "Draft three");
+    assert.equal(f.store.load("main").state.todos[0].title, "New task");
+  } finally {
+    db.close();
+  }
 });
 
 test("Calendar history searches hidden groups, expands repeats without duplicates and excludes future appointments from last", async (t) => {

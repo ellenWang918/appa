@@ -102,7 +102,7 @@ test("Network, malformed file and unknown failures offer actionable recovery mes
   );
   assert.match(
     errorMessage(new SyntaxError("Unexpected token")),
-    /Appa JSON backup/,
+    /appa JSON backup/,
   );
   assert.match(errorMessage(null), /Try again/);
   const helpful = "This time overlaps another event. Choose a free time.";

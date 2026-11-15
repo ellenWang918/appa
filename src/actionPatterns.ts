@@ -46,6 +46,7 @@ export function calendarReplacementIsHighImpact(state: CalendarState) {
     (!state.sample &&
       (state.goals.length > 0 ||
         state.tasks.length > 0 ||
+        !!state.additionalCalendars?.length ||
         !!state.eventSeries?.length ||
         !!state.todos?.length))
   );

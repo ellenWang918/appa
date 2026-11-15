@@ -1,11 +1,28 @@
 import { validateBackup } from "./calendar.js";
 import type { CalendarState, StoredCalendar } from "./types.js";
 
+export const calendarRequestLimit = 50_000_000;
+// A UTF-16 code unit can occupy up to three bytes in a UTF-8 JSON file.
+export const calendarBackupFileLimit = 3 * calendarRequestLimit;
 export const calendarSnapshot = (state: CalendarState): CalendarState => ({
   ...state,
   undo: null,
   recovery: null,
 });
+export function serializeCalendarBackup(state: CalendarState) {
+  return JSON.stringify(calendarSnapshot(state));
+}
+export function readCalendarBackup(contents: string, today?: string) {
+  const state = validateBackup(JSON.parse(contents), today);
+  const saveRequest = {
+    scope: "reference",
+    state,
+    expectedVersion: Number.MAX_SAFE_INTEGER,
+  };
+  if (JSON.stringify(saveRequest).length > calendarRequestLimit)
+    throw new Error("This backup is too large to save in appa.");
+  return state;
+}
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object")

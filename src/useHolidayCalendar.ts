@@ -28,7 +28,7 @@ export function useHolidayCalendar(settings: Settings) {
             id,
             lookup: empty,
             error:
-              "Public holidays could not be loaded. Reload Appa to try again.",
+              "Public holidays could not be loaded. Reload appa to try again.",
           });
       });
     return () => {

@@ -1,6 +1,7 @@
 import type { ApiRequests, ApiResponses } from "./types.js";
 
 let csrf: string | undefined;
+let openingSession: Promise<{ csrf: string }> | undefined;
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -13,7 +14,12 @@ export async function api<K extends keyof ApiResponses>(
   path: K,
   data?: ApiRequests[K],
 ): Promise<ApiResponses[K]> {
-  if (data !== undefined && !csrf) await session();
+  if (data !== undefined && !csrf) {
+    openingSession ??= api("local-session").finally(() => {
+      openingSession = undefined;
+    });
+    await openingSession;
+  }
   const response = await fetch("/api/" + path, {
     method: data === undefined ? "GET" : "POST",
     headers:
@@ -24,7 +30,7 @@ export async function api<K extends keyof ApiResponses>(
   });
   const body = await response.json().catch(() => {
     throw new ApiError(
-      "Appa received an unreadable response. Try again; if it continues, reopen Appa.",
+      "appa received an unreadable response. Try again; if it continues, reopen appa.",
       response.status,
     );
   });

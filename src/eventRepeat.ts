@@ -106,6 +106,7 @@ export function eventForSeriesDate(
   return {
     id: `${series.id}/${date}`,
     goalId: null,
+    ...(series.calendarId ? { calendarId: series.calendarId } : {}),
     title: series.title,
     date,
     start: series.start,

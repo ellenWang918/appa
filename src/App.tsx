@@ -1,29 +1,38 @@
+import { InputField } from "./components/ui/Fields";
 import { initializeCalendarStorage } from "./calendarStorage";
-import { FloatingChat } from "./FloatingChat";
-import { GoalNavigation } from "./GoalNavigation";
+import { api } from "./api";
+import {
+  calendarBackupFileLimit,
+  readCalendarBackup,
+  serializeCalendarBackup,
+} from "./calendarPersistence";
+import { FloatingChat } from "./components/assistant/FloatingChat";
+import { GoalNavigation } from "./components/goals/GoalNavigation";
 import { useCalendarWorkspace } from "./useCalendarWorkspace";
 import { useCalendarNavigation } from "./useCalendarNavigation";
 import { useCalendarQueries } from "./useCalendarQueries";
 import { calendarReplacementIsHighImpact } from "./actionPatterns";
-import { ActionGuard, useActionGuard } from "./ActionGuard";
-import { useInterfaceText } from "./InterfaceLanguage";
+import { ActionGuard, useActionGuard } from "./components/workspace/ActionGuard";
+import {
+  InterfaceLanguage,
+  useInterfaceText,
+} from "./components/workspace/InterfaceLanguage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { MiniCalendar, MonthCalendar } from "./CalendarViews";
-import { CalendarTimeline } from "./CalendarTimeline";
-import { GoalStepCheckbox } from "./GoalStepCheckbox";
-import { YearCalendar } from "./YearCalendar";
-import { ResizableDayPanels } from "./ResizableDayPanels";
+import { MiniCalendar, MonthCalendar } from "./components/calendar/CalendarViews";
+import { CalendarTimeline } from "./components/calendar/CalendarTimeline";
+import appaMark from "../build/appa.svg";
+import { GoalStepCheckbox } from "./components/goals/GoalStepCheckbox";
+import { YearCalendar } from "./components/calendar/YearCalendar";
+import { ResizableDayPanels } from "./components/workspace/ResizableDayPanels";
 import { useHolidayCalendar } from "./useHolidayCalendar";
 import { holidayLabel } from "./holidayDates";
-import { InterfaceLanguage } from "./InterfaceLanguage";
 import { monthStart, weekNumber } from "./calendarDates";
 import type { CalendarState, EventDraft, Slot, Task, Todo } from "./types";
-import { TodoPanel } from "./TodoPanel";
+import { TodoPanel } from "./components/workspace/TodoPanel";
 import { errorMessage } from "./errors";
 import {
   ArrowRight,
-  CalendarDots,
   CaretLeft,
   CaretRight,
   CheckCircle,
@@ -39,11 +48,13 @@ import {
 } from "@phosphor-icons/react";
 import * as cal from "./calendar";
 import { moveTimelineTask, resizeTimelineTask } from "./timelineDrag";
-import { Planner, Settings, GoalDetails } from "./Dialogs";
-import { Dialog, IconButton } from "./ui";
-import { TaskCard } from "./TaskCard";
-import { Toast } from "./Toast";
-import { EventCreator } from "./EventCreator";
+import { Planner } from "./components/goals/Planner";
+import { Settings } from "./components/settings/Settings";
+import { GoalDetails } from "./components/goals/GoalDetails";
+import { Dialog, IconButton } from "./components/ui/Primitives";
+import { TaskCard } from "./components/event-card/TaskCard";
+import { Toast } from "./components/ui/Toast";
+import { EventCreator } from "./components/event-card/EventCreator";
 import { desktop } from "./environment";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
@@ -55,7 +66,7 @@ const referenceMode =
   new URLSearchParams(location.search).get("reference") === "evening-planner";
 const dayFor = (zone?: string, now = new Date()) =>
   referenceMode ? "2026-10-12" : cal.localDate(zone, now);
-// Keep the original storage keys so the Appa rename preserves saved goals.
+// Keep the original storage keys so the appa rename preserves saved goals.
 const STORAGE = referenceMode
   ? "ai-goal-calendar.reference.v1"
   : "ai-goal-calendar.v1";
@@ -89,7 +100,7 @@ function load() {
 function download(value: CalendarState | string, name = "appa-backup.json") {
   const url = URL.createObjectURL(
     new Blob(
-      [typeof value === "string" ? value : JSON.stringify(value, null, 2)],
+      [typeof value === "string" ? value : serializeCalendarBackup(value)],
       { type: "application/json" },
     ),
   );
@@ -109,6 +120,8 @@ const titleDate = (date: string, language = "en-AU") =>
 export function App() {
   const [initial, setInitial] = useState<ReturnType<typeof load> | null>(null);
   const [startupError, setStartupError] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [exportingRecovery, setExportingRecovery] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +133,7 @@ export function App() {
       /* Recovery remains read-only. */
     }
     setStartupError("");
+    setRecoveryMessage("");
     void initializeCalendarStorage(
       referenceMode ? "reference" : "main",
       legacy.state,
@@ -143,6 +157,28 @@ export function App() {
       cancelled = true;
     };
   }, [retry]);
+  async function exportRecovery() {
+    setExportingRecovery(true);
+    setRecoveryMessage("");
+    try {
+      const { snapshot } = await api("calendar/recovery", {
+        scope: referenceMode ? "reference" : "main",
+      });
+      if (!snapshot) {
+        setRecoveryMessage("No valid local recovery snapshot was found.");
+        return;
+      }
+      const stamp = snapshot.savedAt.slice(0, 16).replaceAll(":", "-");
+      download(snapshot.state, `appa-recovery-${stamp}Z.json`);
+      setRecoveryMessage(
+        `Exported a local recovery snapshot from ${new Date(snapshot.savedAt).toLocaleString()}.`,
+      );
+    } catch (error) {
+      setRecoveryMessage(errorMessage(error));
+    } finally {
+      setExportingRecovery(false);
+    }
+  }
   if (!initial)
     return (
       <div className="startup-status" role={startupError ? "alert" : "status"}>
@@ -156,11 +192,19 @@ export function App() {
               Try again
             </button>
             <button
+              className="secondary"
+              disabled={exportingRecovery}
+              onClick={() => void exportRecovery()}
+            >
+              Export latest local recovery snapshot
+            </button>
+            <button
               className="text-button"
               onClick={() => download(localStorage.getItem(STORAGE) || "{}")}
             >
               Export previous browser data
             </button>
+            {recoveryMessage && <p role="status">{recoveryMessage}</p>}
           </>
         )}
       </div>
@@ -483,6 +527,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
       setEventAnchor(null);
       setEventDraft({
         id: cal.id(),
+        calendarId: cal.defaultCalendarId(latestState.current),
         title: "",
         date: eventDate,
         start: eventStart,
@@ -563,10 +608,10 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
     event.target.value = "";
     if (!file) return;
     try {
-      if (file.size > 20e6)
-        throw new Error("Choose a backup smaller than 20 MB.");
-      const raw = cal.validateBackup(
-        JSON.parse(await file.text()),
+      if (file.size > calendarBackupFileLimit)
+        throw new Error("This backup is too large to save in appa.");
+      const raw = readCalendarBackup(
+        await file.text(),
         referenceMode ? dayFor() : undefined,
       );
       setPendingImport(raw);
@@ -600,20 +645,26 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
       setNotice(t("Goal deleted."));
       setDetailsOpen(false);
     },
-    onToggle: () => {
-      setState(cal.togglePersonalCalendar);
+    onToggle: (id: string) => {
+      setState((current) => cal.togglePersonalCalendar(current, id));
       setDetailsOpen(false);
     },
     onSave: (
+      id: string,
       name: string,
       color: Parameters<typeof cal.editPersonalCalendar>[2],
     ) => {
-      setState(cal.editPersonalCalendar(latestState.current, name, color));
-      setNotice("Calendar updated.");
+      setState(cal.editPersonalCalendar(latestState.current, name, color, id));
+      setNotice(t("Calendar updated."));
     },
-    onDelete: () => {
-      setState(cal.deletePersonalCalendar);
-      setNotice("Calendar deleted.");
+    onCreateCalendar: (name: string, color: Parameters<typeof cal.createPersonalCalendar>[2]) => {
+      setState(cal.createPersonalCalendar(latestState.current, name, color));
+      setError("");
+      setNotice(t("Calendar created."));
+    },
+    onDelete: (id: string) => {
+      setState((current) => cal.deletePersonalCalendar(current, id));
+      setNotice(t("Calendar deleted."));
       setDetailsOpen(false);
     },
     onBackup: () => download(latestState.current),
@@ -634,8 +685,8 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
               goToday();
             }}
           >
-            <CalendarDots size={24} weight="fill" />
-            <span>{t("Appa")}</span>
+            <img src={appaMark} width={24} height={24} alt="" />
+            <span>{t("appa")}</span>
           </a>
           <MiniCalendar
             month={miniMonth}
@@ -1153,24 +1204,23 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
               )}
               <FloatingChat
                 state={state}
-                onCreateEvent={(event) => {
-                  const next = cal.createEvent(
-                    latestState.current,
-                    event,
+                onCreateEvents={(events) => {
+                  const previous = latestState.current;
+                  const next = cal.createEvents(
+                    previous,
+                    events,
                     todayRef.current,
                   );
-                  const created = next.tasks[next.tasks.length - 1];
-                  setState(
-                    cal.personalCalendarFor(next)?.visible === false
-                      ? cal.togglePersonalCalendar(next)
-                      : next,
-                  );
+                  const created = next.tasks[previous.tasks.length];
+                  setState(cal.revealEventCalendar(next, created));
                   setError("");
-                  setNotice(t("Event created."));
+                  setNotice(events.length === 1
+                    ? t("Event created.")
+                    : t("{count} events created.", { count: events.length }));
                   setEventDraft(null);
                   setDetailsOpen(false);
                   setTaskAnchor(null);
-                  navigation.selectDate(event.date);
+                  navigation.selectDate(created.date);
                   if (view === "month" || view === "year") setView("day");
                   setSelectedTask(created.id);
                   pendingEventReveal.current = {
@@ -1183,11 +1233,8 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                 onReference={(ref) =>
                   guard.request(() => {
                     const referencedTask = cal.taskFor(state, ref.id);
-                    if (
-                      referencedTask?.goalId === null &&
-                      cal.personalCalendarFor(state)?.visible === false
-                    )
-                      setState(cal.togglePersonalCalendar(state));
+                    if (referencedTask?.goalId === null)
+                      setState((current) => cal.revealEventCalendar(current, referencedTask));
                     else if (
                       referencedTask?.goalId &&
                       state.goals.some(
@@ -1228,7 +1275,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             <TodoPanel
               open={todoPanelOpen}
               todos={state.todos ?? []}
-              color={cal.personalCalendarFor(state)?.color ?? "slate"}
+              color={cal.calendarForEvent(state, { calendarId: cal.defaultCalendarId(state) })?.color ?? "slate"}
               onAdd={addTodo}
               onToggle={(id) =>
                 change(
@@ -1283,7 +1330,12 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   !!cardTask.allDay,
                 );
                 setEventDraft((draft) =>
-                  draft && { ...draft, title: cardTask.title, minutes: cardTask.minutes },
+                  draft && {
+                    ...draft,
+                    title: cardTask.title,
+                    minutes: cardTask.minutes,
+                    calendarId: cardTask.calendarId ?? cal.PERSONAL_CALENDAR_ID,
+                  },
                 );
                 return;
               }
@@ -1367,6 +1419,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             trigger={eventTrigger.current}
             today={today}
             timezone={state.settings.timezone}
+            calendars={cal.personalCalendars(state)}
             onClose={closeEvent}
             onDraftChange={updateEventDraft}
             onSaveTodo={(title) => {
@@ -1385,7 +1438,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                     event,
                   )
                 : cal.createEvent(state, event, today);
-              setState(next);
+              setState(cal.revealEventCalendar(next, next.tasks[next.tasks.length - 1]));
               setError("");
               setNotice(t("Event created."));
               guard.run(() => {
@@ -1583,14 +1636,12 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                 {t("Export backup")}
               </button>
               {calendarReplacementIsHighImpact(state) && (
-                <label className="field">
-                  {t("Type {name} to confirm.", { name: "Appa" })}
-                  <input
-                    autoComplete="off"
-                    value={destructiveName}
-                    onChange={(event) => setDestructiveName(event.target.value)}
-                  />
-                </label>
+                <InputField
+                  label={t("Type {name} to confirm.", { name: "appa" })}
+                  autoComplete="off"
+                  value={destructiveName}
+                  onChange={(event) => setDestructiveName(event.target.value)}
+                />
               )}
               <div className="dialog-actions">
                 <button className="secondary" onClick={() => setModal(null)}>
@@ -1600,7 +1651,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   className="primary danger-action"
                   disabled={
                     calendarReplacementIsHighImpact(state) &&
-                    destructiveName !== "Appa"
+                    destructiveName.toLowerCase() !== "appa"
                   }
                   data-action="destructive"
                   onClick={() => {
@@ -1646,14 +1697,12 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                 {t("Export backup")}
               </button>
               {calendarReplacementIsHighImpact(state) && (
-                <label className="field">
-                  {t("Type {name} to confirm.", { name: "Appa" })}
-                  <input
-                    autoComplete="off"
-                    value={destructiveName}
-                    onChange={(event) => setDestructiveName(event.target.value)}
-                  />
-                </label>
+                <InputField
+                  label={t("Type {name} to confirm.", { name: "appa" })}
+                  autoComplete="off"
+                  value={destructiveName}
+                  onChange={(event) => setDestructiveName(event.target.value)}
+                />
               )}
               <div className="dialog-actions">
                 <button className="secondary" onClick={() => setModal(null)}>
@@ -1663,7 +1712,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   className="primary danger-action"
                   disabled={
                     calendarReplacementIsHighImpact(state) &&
-                    destructiveName !== "Appa"
+                    destructiveName.toLowerCase() !== "appa"
                   }
                   data-action="destructive"
                   onClick={() => {
@@ -1704,7 +1753,7 @@ function Empty({
       <p className="muted">
         {hasGoals
           ? t("Your next steps will appear here when they’re scheduled.")
-          : t("Create an event, or ask Appa to help plan a goal.")}
+          : t("Create an event, or ask appa to help plan a goal.")}
       </p>
       <div className="empty-actions">
         <button className="primary" onClick={onCreate}>
