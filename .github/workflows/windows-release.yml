@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: ["codex/appa-0.1.9-windows-build"]
 permissions:
   contents: read
 jobs:
@@ -18,6 +19,31 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run desktop:dist
+      - name: Verify packaged Windows identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+          $exe = Get-Item -LiteralPath release/win-unpacked/Appa.exe
+          $info = $exe.VersionInfo
+          if ($info.ProductName -cne 'appa') { throw "Unexpected product name: $($info.ProductName)" }
+          if ($info.ProductVersion -ne $package.version -and $info.ProductVersion -ne ($package.version + '.0')) { throw "Unexpected product version: $($info.ProductVersion)" }
+          $archive = Get-Item -LiteralPath release/win-unpacked/resources/app.asar
+          $report = [ordered]@{
+            sourceCommit = '${{ github.sha }}'
+            applicationSourceCommit = 'ca8e60f0d65fbcff6e0aa531a3d132bc242f4c5f'
+            packageVersion = $package.version
+            productName = $info.ProductName
+            productVersion = $info.ProductVersion
+            fileVersion = $info.FileVersion
+            executable = $exe.Name
+            executableSha256 = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLower()
+            archiveSha256 = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLower()
+            installedOnUserComputer = $false
+            userCalendarAndShortcutsVerified = $false
+          }
+          $report | ConvertTo-Json | Set-Content -LiteralPath release/build-verification.json
+          $report | ConvertTo-Json
       - name: Compute installer checksum
         shell: pwsh
         run: |
@@ -31,4 +57,5 @@ jobs:
           path: |
             release/*-Setup.exe
             release/*.sha256
+            release/build-verification.json
           if-no-files-found: error
