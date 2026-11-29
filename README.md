@@ -1,8 +1,7 @@
 <p align="center">
-  <img src="build/appa.png" width="72" height="72" alt="">
+  <img src="src/assets/appa-character.svg" width="28" height="22" align="middle" alt="">
+  <strong>appa</strong><img src="docs/appa-wordmark-dot.svg" width="8" height="5" alt="">
 </p>
-
-<p align="center"><strong>appa</strong></p>
 
 <h1 align="center">Make time for the next small thing.</h1>
 
