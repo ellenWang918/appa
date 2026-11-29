@@ -1,6 +1,5 @@
 <p align="center">
-  <img src="src/assets/appa-character.svg" width="28" height="22" align="middle" alt="">
-  <strong>appa</strong><img src="docs/appa-wordmark-dot.svg" width="8" height="5" alt="">
+  <img src="docs/appa-wordmark.svg" width="129" height="40" alt="appa">
 </p>
 
 <h1 align="center">Make time for the next small thing.</h1>
