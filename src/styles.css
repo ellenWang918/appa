@@ -1371,10 +1371,19 @@ input[type="date"] {
   gap: 9px;
   color: #202023;
   font-size: var(--text-brand);
-  font-weight: var(--weight-semibold);
+  font-weight: 700;
   text-decoration: none;
   letter-spacing: -0.6px;
   width: fit-content;
+}
+.brand-wordmark::after {
+  display: inline-block;
+  inline-size: 4px;
+  block-size: 4px;
+  margin-inline-start: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  content: "";
 }
 .mini-calendar {
   margin-top: 32px;

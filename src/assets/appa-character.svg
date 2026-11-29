@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="52 12 416 352">
+  <defs>
+    <clipPath id="eye-opening">
+      <rect x="-61" y="-25.5" width="122" height="51" rx="25.5"/>
+    </clipPath>
+  </defs>
+  <path fill="#1a191d" d="M144 152 C142 92 187 26 251 25 C300 23 343 51 358 98 C405 87 450 117 456 164 C464 216 427 268 368 273 C355 322 319 353 271 351 C240 351 216 339 198 320 C159 339 119 332 90 310 C65 289 55 252 64 220 C74 184 103 160 144 152 Z"/>
+  <g transform="translate(257 211) rotate(-9)">
+    <rect x="-61" y="-25.5" width="122" height="51" rx="25.5" fill="#fff"/>
+    <circle cx="39" cy="-13" r="19" fill="#1a191d" clip-path="url(#eye-opening)"/>
+  </g>
+  <circle cx="405" cy="320" r="21" fill="#c82240"/>
+</svg>

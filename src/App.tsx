@@ -21,7 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { MiniCalendar, MonthCalendar } from "./components/calendar/CalendarViews";
 import { CalendarTimeline } from "./components/calendar/CalendarTimeline";
-import appaMark from "../build/appa.svg";
+import appaCharacter from "./assets/appa-character.svg";
 import { GoalStepCheckbox } from "./components/goals/GoalStepCheckbox";
 import { YearCalendar } from "./components/calendar/YearCalendar";
 import { ResizableDayPanels } from "./components/workspace/ResizableDayPanels";
@@ -59,6 +59,7 @@ import { desktop } from "./environment";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
 
 // Isolated visual-QA fixture; it never reads or writes the personal workspace.
 const referenceMode =
@@ -685,8 +686,8 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
               goToday();
             }}
           >
-            <img src={appaMark} width={24} height={24} alt="" />
-            <span>{t("appa")}</span>
+            <img src={appaCharacter} width={28} height={22} alt="" />
+            <span className="brand-wordmark">{t("appa")}</span>
           </a>
           <MiniCalendar
             month={miniMonth}
