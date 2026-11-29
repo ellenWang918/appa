@@ -62,6 +62,10 @@ The calendar, to-do list, quick event entry and manual goal planning work offlin
 
 Your calendar, goals and to-dos are stored in a SQLite database on your computer. Open **Settings → Backup** to export or import a JSON backup. Optional AI requests send your message and relevant context to OpenAI. [Desktop storage and recovery](docs/desktop.md) · [Security and privacy](SECURITY.md)
 
+## Icon motion
+
+See appa’s single-eyed cloud move through its Default, Thinking, Confused and Curious expressions. [Open the live icon preview](https://ellenwang918.github.io/appa-bot/).
+
 ## Build from source
 
 Use Windows x64 and Node.js 22.13 or newer.
