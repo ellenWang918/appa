@@ -177,10 +177,15 @@ app.whenReady().then(async () => {
       const dates = week.querySelectorAll('button');
       const first = dates[0].getBoundingClientRect();
       const last = dates[dates.length - 1].getBoundingClientRect();
+      const probe = document.createElement('span');
+      Object.assign(probe.style, { position: 'absolute', top: '0', bottom: '0', left: style.left, right: style.right });
+      week.append(probe);
+      const pill = probe.getBoundingClientRect();
+      probe.remove();
       return {
         radius: style.borderRadius,
-        firstOffset: Math.abs(first.x + first.width / 2 - (row.x + parseFloat(style.left) + row.height / 2)),
-        lastOffset: Math.abs(last.x + last.width / 2 - (row.right - parseFloat(style.right) - row.height / 2)),
+        firstOffset: Math.abs(first.x + first.width / 2 - (pill.left + row.height / 2)),
+        lastOffset: Math.abs(last.x + last.width / 2 - (pill.right - row.height / 2)),
       };
     })()`);
     assert.equal(weekHighlight.radius, '999px');
