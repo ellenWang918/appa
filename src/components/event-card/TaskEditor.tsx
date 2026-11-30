@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import type { EventRepeatChoice, Task, TaskEdit } from "../../types";
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
-import { clockTime } from "../../calendar";
+import { clockTime, isCalendarTask } from "../../calendar";
 import { errorMessage } from "../../errors";
 import { AllDayToggle } from "./AllDayToggle";
 import { EventRepeatSelect } from "./EventRepeatSelect";
@@ -71,7 +71,7 @@ export function TaskEditor({
     >
       <EventCardTitle>
         <InputField
-          label={standalone ? t("Event name") : t("Task name")}
+          label={isCalendarTask(task) ? t("Task name") : t("Event name")}
           labelClassName="task-card-title-field"
           hideLabel
           name="title"

@@ -5,6 +5,7 @@ electronDist: node_modules/electron/dist
 directories:
   output: release
 files:
+  - build/appa.png
   - dist/client/**/*
   - dist/runtime/**/*
   - package.json

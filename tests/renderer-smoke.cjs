@@ -66,6 +66,26 @@ async function addTodo(title) {
     `document.querySelector('.todo-cards')?.textContent.includes(${JSON.stringify(title)})`,
   );
 }
+async function assertCircle(selector) {
+  const css = JSON.stringify(selector);
+  await waitFor(`!!document.querySelector(${css})`, selector);
+  assert.equal(await run(`(() => {
+    const style = getComputedStyle(document.querySelector(${css}));
+    return style.borderRadius === '50%' && style.width === style.height;
+  })()`), true, selector);
+}
+async function themedTaskFill(selector, themePercent) {
+  return run(`(() => {
+    const cardStyle = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+    const swatch = document.createElement('span');
+    swatch.style.backgroundColor = 'color-mix(in srgb, ' +
+      cardStyle.getPropertyValue('--goal-surface') + ' ${themePercent}%, white)';
+    document.body.appendChild(swatch);
+    const fill = getComputedStyle(swatch).backgroundColor;
+    swatch.remove();
+    return fill;
+  })()`);
+}
 app.whenReady().then(async () => {
   try {
     const { startLocalApp } =
@@ -117,6 +137,102 @@ app.whenReady().then(async () => {
     await window.loadURL(runtime.origin);
     await waitFor(`!!document.querySelector('.todo-add input')`);
     await durable();
+    const motionAssetLoaded = (animated) => `(() => {
+      const composer = document.querySelector('.composer-brand img');
+      const sidebar = document.querySelector('.brand img');
+      const source = document.querySelector('.composer-brand source');
+      return composer?.complete && composer.naturalWidth > 0 && source && sidebar &&
+        composer.src === sidebar.src &&
+        composer.currentSrc === ${animated ? "new URL(source.srcset, document.baseURI).href" : "sidebar.src"};
+    })()`;
+    const debuggerSession = window.webContents.debugger;
+    debuggerSession.attach();
+    try {
+      for (const value of ['no-preference', 'reduce']) {
+        await debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-reduced-motion', value }],
+        });
+        await waitFor(motionAssetLoaded(value === 'no-preference'), `composer character with motion preference ${value}`);
+        const hints = await run(`(() => {
+          const pages = document.querySelector('.composer-hint-pages');
+          const summary = document.querySelector('.composer-hint-summary');
+          return [getComputedStyle(pages).animationName, getComputedStyle(summary).display, pages.children[1].textContent];
+        })()`);
+        assert.deepEqual(hints, value === 'no-preference'
+          ? ['composer-hint-page', 'none', 'Plan a new goal with appa…']
+          : ['none', 'block', 'Plan a new goal with appa…']);
+      }
+    } finally {
+      await debuggerSession.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+      debuggerSession.detach();
+    }
+    await assertCircle('.mini-days .is-today');
+    await assertCircle('.day-header[aria-current="date"] strong');
+    await assertCircle('.planning-composer > button[type="submit"]');
+    await assertCircle('.calendar-visibility');
+    const weekHighlight = await run(`(() => {
+      const week = document.querySelector('.mini-week.is-selected-week');
+      const style = getComputedStyle(week, '::before');
+      const row = week.getBoundingClientRect();
+      const dates = week.querySelectorAll('button');
+      const first = dates[0].getBoundingClientRect();
+      const last = dates[dates.length - 1].getBoundingClientRect();
+      return {
+        radius: style.borderRadius,
+        firstOffset: Math.abs(first.x + first.width / 2 - (row.x + parseFloat(style.left) + row.height / 2)),
+        lastOffset: Math.abs(last.x + last.width / 2 - (row.right - parseFloat(style.right) - row.height / 2)),
+      };
+    })()`);
+    assert.equal(weekHighlight.radius, '999px');
+    assert.ok(weekHighlight.firstOffset < 1 && weekHighlight.lastOffset < 1);
+    assert.equal(await run(`getComputedStyle(document.querySelector('.floating-chat')).borderRadius`), '24px');
+
+    await run(`window.signInLayoutFetch = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await window.signInLayoutFetch(...args);
+        if (!String(args[0]).endsWith('/api/session')) return response;
+        const data = await response.json();
+        return new Response(JSON.stringify({...data, accounts:[{id:'fixture', label:'Test account'}]}),
+          {headers:{'Content-Type':'application/json'}});
+      };
+      window.dispatchEvent(new Event('focus'));`);
+    const signInDraft = "Help me plan my week";
+    await type('.composer-text', signInDraft);
+    await waitFor(`!document.querySelector('.composer-hints')`);
+    await run(`document.querySelector('.planning-composer').requestSubmit()`);
+    await waitFor(`!!document.querySelector('.floating-chat.active .sign-in-controls select')`);
+    const activeComposerBorder = await run(`(() => {
+      const style = getComputedStyle(document.querySelector('.floating-chat.active'));
+      return {color: style.borderTopColor, width: style.borderTopWidth, shadow: style.boxShadow, radius: style.borderRadius};
+    })()`);
+    assert.equal(activeComposerBorder.color, 'rgb(200, 34, 64)');
+    assert.equal(activeComposerBorder.width, '1px');
+    assert.equal(activeComposerBorder.radius, '24px');
+    assert.match(activeComposerBorder.shadow, /0px 0px 0px 4px/);
+    const signInLayout = `(() => {
+      const panel = document.querySelector('.floating-chat');
+      const select = panel.querySelector('.sign-in-controls select').getBoundingClientRect();
+      const action = panel.querySelector('.sign-in-controls .primary').getBoundingClientRect();
+      return {selectBottom:select.bottom, selectRight:select.right, actionBottom:action.bottom,
+        actionLeft:action.left, actionTop:action.top, height:panel.getBoundingClientRect().height};
+    })()`;
+    const expandedSignIn = await run(signInLayout);
+    assert.ok(expandedSignIn.height < 400);
+    assert.ok(expandedSignIn.actionLeft > expandedSignIn.selectRight);
+    assert.ok(Math.abs(expandedSignIn.actionBottom - expandedSignIn.selectBottom) <= 1);
+    const [signInWidth, signInHeight] = window.getSize();
+    window.setSize(360, signInHeight);
+    try {
+      await waitFor(`(() => { const layout = ${signInLayout}; return layout.actionTop > layout.selectBottom; })()`);
+    } finally {
+      window.setSize(signInWidth, signInHeight);
+    }
+    assert.equal(await run(`document.querySelector('.composer-text').textContent`), signInDraft);
+    assert.equal(await run(`document.querySelector('.floating-chat-manual').textContent.trim()`), 'Write a plan myself');
+    await run(`window.fetch = window.signInLayoutFetch;
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));`);
+    await type('.composer-text', '');
 
     // A temporary transport failure must retain new edits and expose safe recovery.
     await run(
@@ -259,7 +375,10 @@ app.whenReady().then(async () => {
     store.close();
     await run(`window.originalFetch = window.fetch.bind(window); window.fetch = async (...args) => {
       const url = String(args[0]);
-      if (url.endsWith('/api/assistant')) return new Response(JSON.stringify({kind:'todo_proposal', message:'Review this synthetic item.', references:[], proposalId:${JSON.stringify(proposalId)}, todoChanges:[{id:'preview',before:null,after:{id:'preview',title:'Reviewed renderer item',minutes:30,done:false}}]}), {headers:{'Content-Type':'application/json'}});
+      if (url.endsWith('/api/assistant')) {
+        await new Promise(resolve => { window.finishAssistantReply = resolve; });
+        return new Response(JSON.stringify({kind:'todo_proposal', message:'Review this synthetic item.', references:[], proposalId:${JSON.stringify(proposalId)}, todoChanges:[{id:'preview',before:null,after:{id:'preview',title:'Reviewed renderer item',minutes:30,done:false}}]}), {headers:{'Content-Type':'application/json'}});
+      }
       const response = await window.originalFetch(...args);
       if (url.endsWith('/api/session')) { const data = await response.json(); return new Response(JSON.stringify({...data, connected:true, models:[{id:'synthetic-model',name:'Synthetic model'}]}), {headers:{'Content-Type':'application/json'}}); }
       return response;
@@ -268,7 +387,15 @@ app.whenReady().then(async () => {
     await run(
       `document.querySelector('[role="textbox"][aria-label="Message appa"]').closest('form').requestSubmit()`,
     );
+    await waitFor(`!!window.finishAssistantReply && !!document.querySelector('.composer-send-loader')`);
+    assert.equal(await run(`(() => {
+      const send = document.querySelector('.planning-composer button[type="submit"]');
+      return send.disabled && send.getAttribute('aria-busy') === 'true' &&
+        send.getAttribute('aria-label') === 'Waiting for appa’s reply…';
+    })()`), true);
+    await run(`window.finishAssistantReply()`);
     await waitFor(`document.body.textContent.includes('Apply to do changes')`);
+    assert.equal(await run(`!!document.querySelector('.composer-send-loader')`), false);
     assert.equal(
       (await stored()).state.todos.some(
         (todo) => todo.title === "Reviewed renderer item",
@@ -322,6 +449,15 @@ app.whenReady().then(async () => {
       writeFileSync(path.join(process.env.APPA_RENDERER_SCREENSHOTS, name), (await window.webContents.capturePage()).toPNG());
     };
     const beforeEvent = await stored();
+    for (const [end, duration] of [
+      ['10:45', '45 min'],
+      ['11:00', '60 min'],
+      ['11:30', '1 hr 30 min'],
+      ['15:00', '5 hr'],
+    ]) {
+      await type(composer, `Part time job tomorrow from 10:00 to ${end}`);
+      await waitFor(`document.querySelector('.composer-feedback')?.textContent.endsWith(${JSON.stringify(`· ${duration}`)})`);
+    }
     await type(composer, 'Review launch notes tomorrow at 2:55pm for 45 min');
     await waitFor(`document.querySelector('[data-event-token="time"]')?.textContent.includes('14:55')`);
     assert.equal(await run(`document.querySelectorAll('[data-event-token="date"]').length`), 1);
@@ -357,12 +493,79 @@ app.whenReady().then(async () => {
     await durable();
     assert.deepEqual((await stored()).state.tasks, beforeEvent.state.tasks);
 
-    await type(composer, 'Short timeline check tomorrow at 14:00 for 5 min');
+    await type(composer, 'Quick check tomorrow at 14:00 for 5 min; Next task tomorrow at 14:05 for 15 min; Follow up tomorrow at 14:20 for 60 min');
     await sendChat();
-    await waitFor(`document.querySelector('.calendar-event.selected')?.textContent.includes('Short timeline check')`);
+    await waitFor(`['Quick check', 'Next task', 'Follow up'].every(name =>
+      Array.from(document.querySelectorAll('.timeline-event .event-title'))
+        .some(title => title.textContent.trim() === name))`);
+    await durable();
     assert.equal(await run(`document.querySelector('.time-grid').getBoundingClientRect().height`), timelineHeight);
+    const shortCardGeometry = `['Quick check', 'Next task', 'Follow up'].map(name => {
+      const card = Array.from(document.querySelectorAll('.timeline-event .calendar-event'))
+        .find(event => event.querySelector('.event-title')?.textContent.trim() === name);
+      const title = card.querySelector('strong');
+      return {
+        fontSize: parseFloat(getComputedStyle(title).fontSize),
+        title: title.getBoundingClientRect().toJSON(),
+        card: card.getBoundingClientRect().toJSON(),
+      };
+    })`;
+    const shortCards = await run(shortCardGeometry);
+    for (const {title, card, fontSize} of shortCards) {
+      assert.equal(fontSize, 11);
+      assert.ok(card.height >= 28);
+      assert.ok(title.height > 0 && title.top >= card.top && title.bottom <= card.bottom);
+    }
+    assert.ok(shortCards[0].card.right < shortCards[1].card.left);
+    assert.ok(Math.abs(shortCards[1].card.top - shortCards[0].card.top - timelineHeight * 5 / 1440) < 1);
+    const shortTasks = (await stored()).state.tasks
+      .filter(task => ['Quick check', 'Next task', 'Follow up'].includes(task.title))
+      .sort((a, b) => a.start - b.start);
+    assert.deepEqual(shortTasks.map(task => [task.start, task.minutes]), [[840, 5], [845, 15], [860, 60]]);
+    const setHourHeight = `document.querySelector('.time-grid').style`;
+    try {
+      await run(`${setHourHeight}.setProperty('--hour-height', '96px')`);
+      await waitFor(`${shortCardGeometry}[2].card.height === 94`);
+      const tallerSlots = await run(shortCardGeometry);
+      assert.deepEqual(tallerSlots.map(({ card }) => card.height), [28, 28, 94]);
+      for (const { title, card } of tallerSlots.slice(0, 2)) {
+        assert.ok(Math.abs((title.top + title.bottom) - (card.top + card.bottom)) < 1);
+      }
+      const [, short, following] = tallerSlots.map(({ card }) => card);
+      assert.ok(following.top < short.bottom);
+      assert.ok(following.right < short.left || short.right < following.left);
+    } finally {
+      await run(`${setHourHeight}.removeProperty('--hour-height')`);
+    }
     await button('Undo', "document.querySelector('.undo-toast')");
     await durable();
+
+    await type(composer, 'Stretch every morning');
+    await waitFor(`document.querySelector('[data-event-token="repeat"]')?.textContent === 'Every morning'`);
+    assert.match(await run(`document.querySelector('.composer-feedback').textContent`), /^Add a time/);
+    await type(composer, 'Stretch every morning at 6:10');
+    await waitFor(`document.querySelector('[data-event-token="time"]')?.textContent === '06:10'`);
+    await sendChat();
+    await durable();
+    const stretchState = (await stored()).state;
+    const stretch = stretchState.eventSeries.find(series => series.title === 'Stretch');
+    assert.equal(stretch.repeat, 'daily');
+    assert.equal(stretch.start, 370);
+    const stretchTask = stretchState.tasks.find(task => task.eventSeriesId === stretch.id);
+    await click(`.timeline-event[data-task-id="${stretchTask.id}"] .calendar-event`);
+    const eventOptions = '.task-card button[aria-label="Event options"]';
+    const eventMenu = "document.querySelector('.event-card-menu')";
+    const futureDeleteDialog = "document.querySelector('dialog[open]')";
+    await click(eventOptions);
+    assert.match(await run(`${eventMenu}.querySelector('[aria-keyshortcuts="Delete"]').textContent.trim()`), /^Delete this event/);
+    await button('Delete all future events', eventMenu);
+    await button('Cancel', futureDeleteDialog);
+    assert.ok((await stored()).state.eventSeries.some(series => series.id === stretch.id));
+    await click(eventOptions);
+    await button('Delete all future events', eventMenu);
+    await button('Delete all future events', futureDeleteDialog);
+    await durable();
+    assert.equal((await stored()).state.eventSeries.some(series => series.id === stretch.id), false);
 
     const press = async (keyCode, modifiers = []) => {
       window.webContents.sendInputEvent({type:'keyDown', keyCode, modifiers});
@@ -707,6 +910,7 @@ app.whenReady().then(async () => {
     await button('Today');
     await waitFor(`!!document.querySelector('.timeline-event[data-task-id="renderer-goal-task"]')`);
     const goalCheckbox = '.timeline-event[data-task-id="renderer-goal-task"] [role="checkbox"]';
+    await assertCircle(`${goalCheckbox} .task-completion-mark`);
     await click(goalCheckbox);
     await durable();
     assert.equal(await run(`document.querySelector(${JSON.stringify(goalCheckbox)}).getAttribute('aria-checked')`), 'true');
@@ -717,6 +921,14 @@ app.whenReady().then(async () => {
     assert.equal(await run(`document.querySelector(${JSON.stringify(goalCheckbox)}).getAttribute('aria-checked')`), 'false');
     await click('.timeline-event[data-task-id="renderer-goal-task"] .calendar-event');
     await waitFor(`document.querySelector('.task-card .event-card-properties')?.textContent.includes('Renderer goal')`);
+    const goalCardFills = await run(`[
+      '.timeline-event[data-task-id="renderer-goal-task"] .calendar-event',
+      '.task-card[aria-label="Task details"]',
+    ].map(selector => getComputedStyle(document.querySelector(selector)).backgroundColor)`);
+    assert.deepEqual(goalCardFills, [
+      await themedTaskFill('.timeline-event[data-task-id="renderer-goal-task"] .calendar-event', 50),
+      'rgb(255, 255, 255)',
+    ]);
     await button('Mark as complete', "document.querySelector('.task-card')");
     await durable();
     assert.equal((await stored()).state.tasks.find(task => task.id === 'renderer-goal-task').status, 'done');
@@ -825,6 +1037,382 @@ app.whenReady().then(async () => {
     await durable();
     assert.equal((await stored()).state.goals.find(goal => goal.id === 'renderer-later').status, 'later');
     console.log('PASS renderer: Calendar and Active goals share rows; goal visibility persists, inline name/colour edits preserve tasks and Undo, details open, dirty editors are protected');
+
+    const choiceStore = openCalendarStore(dataRoot);
+    const choiceSnapshot = choiceStore.load('main');
+    const choiceFixture = cal.seed(goalToday);
+    choiceFixture.sample = false;
+    choiceFixture.settings.timezone = choiceSnapshot.state.settings.timezone;
+    choiceStore.save('main', choiceFixture, choiceSnapshot.storageVersion);
+    choiceStore.close();
+    await reloadGoalPage();
+    await button('Today');
+    const goalTaskCard = '.timeline-event[data-task-id="walk"] .calendar-event[data-entry-type="task"]';
+    await waitFor(`!!document.querySelector('${goalTaskCard}')`);
+    assert.ok(await run(`getComputedStyle(document.querySelector('${goalTaskCard}')).getPropertyValue('--calendar-card-fill').trim()`));
+    await click('.timeline-event[data-task-id="walk"] .calendar-event');
+
+    const choices = "document.querySelector('.task-card-choices')";
+    await waitFor(`${choices}?.querySelectorAll('label').length === 2`);
+    const [firstTile, secondTile] = await run(`Array.from(${choices}.querySelectorAll('label'), tile => tile.getBoundingClientRect().toJSON())`);
+    assert.equal(firstTile.top, secondTile.top);
+    assert.ok(firstTile.right < secondTile.left);
+    assert.equal(await run(`${choices}.querySelector('input:checked')`), null);
+    await click('.task-card-choices label:has(input[value="stretch"])');
+    await waitFor(`document.activeElement === ${choices}?.querySelector('input[value="stretch"]:checked')`);
+    assert.equal(await run(`getComputedStyle(${choices}.querySelector('label:has(input:checked) .task-choice-mark')).visibility`), 'visible');
+    await press('Up');
+    await waitFor(`document.activeElement === ${choices}?.querySelector('input[value="walk"]:checked')`);
+    await durable();
+    assert.equal((await stored()).state.choices[`${goalToday}/move-slot`], 'walk');
+
+    await click('.task-card-close');
+    await type(composer, 'Team meeting today at 09:00 for 45 min');
+    await sendChat();
+    await durable();
+    await addTodo('Send invoice');
+    const todoCheckbox = '.todo-card [role="checkbox"][aria-label="Mark Send invoice as complete"]';
+    const completedTodoCheckbox = '.todo-completed [role="checkbox"][aria-label="Mark Send invoice as incomplete"]';
+    await assertCircle(`${todoCheckbox} .task-completion-mark`);
+    await click(todoCheckbox);
+    await waitFor(`!!document.querySelector(${JSON.stringify(completedTodoCheckbox)})`);
+    await run(`document.querySelector('.todo-completed').open = true`);
+    const completedTodoStyle = await run(`(() => {
+      const card = document.querySelector(${JSON.stringify(completedTodoCheckbox)}).closest('.todo-card');
+      const style = getComputedStyle(card);
+      return [style.backgroundColor, style.borderLeftColor, style.borderLeftWidth];
+    })()`);
+    await click(completedTodoCheckbox);
+    await waitFor(`!!document.querySelector(${JSON.stringify(todoCheckbox)})`);
+    await click('button[aria-label="Schedule Send invoice"]');
+    await type('.event-creator input[name="date"]', goalToday);
+    await type('.event-creator input[name="start"]', '10:00');
+    await type('.event-creator input[name="end"]', '10:05');
+    await button('Schedule task', "document.querySelector('.event-creator')");
+    await durable();
+    const comparisonTasks = (await stored()).state.tasks;
+    const invoice = comparisonTasks.find(task => task.title === 'Send invoice');
+    const meeting = comparisonTasks.find(task => task.title === 'Team meeting');
+    assert.equal(invoice.scheduledTodo, true);
+    const invoiceCard = `.timeline-event[data-task-id="${invoice.id}"]`;
+    await waitFor(`!!document.querySelector('${invoiceCard} .calendar-event[data-entry-type="task"]')`);
+    const meetingCard = `.timeline-event[data-task-id="${meeting.id}"] .calendar-event`;
+    const meetingTitleInset = await run(`(() => {
+      const card = document.querySelector('${meetingCard}');
+      return card.querySelector('strong').getBoundingClientRect().top - card.getBoundingClientRect().top;
+    })()`);
+    assert.ok(meetingTitleInset >= 0 && meetingTitleInset < 8);
+    const colors = await run(`['${invoiceCard} .calendar-event', '${meetingCard}'].map(selector => {
+      const style = getComputedStyle(document.querySelector(selector));
+      return {
+        fill: style.backgroundColor,
+        accent: style.borderLeftColor,
+        outline: [style.borderTopColor, style.borderRightColor, style.borderBottomColor],
+        outlineWidth: style.borderTopWidth,
+        leadingWidth: style.borderLeftWidth,
+      };
+    })`);
+    assert.notEqual(colors[0].accent, colors[1].accent);
+    assert.deepEqual(colors[0].outline, Array(3).fill(colors[0].accent));
+    assert.equal(colors[0].fill, await themedTaskFill(`${invoiceCard} .calendar-event`, 20));
+    assert.equal(colors[0].outlineWidth, '1px');
+    assert.equal(colors[0].leadingWidth, '6px');
+    assert.notEqual(colors[0].fill, colors[1].fill);
+    assert.notDeepEqual(colors[0].outline, colors[1].outline);
+    const invoiceCheckbox = `${invoiceCard} [role="checkbox"]`;
+    await assertCircle(`${invoiceCheckbox} .task-completion-mark`);
+    const checkboxSizes = await run(`(() => {
+      const button = document.querySelector('${invoiceCheckbox}');
+      const mark = button.querySelector('.task-completion-mark');
+      return [mark.getBoundingClientRect().height, button.getBoundingClientRect().height];
+    })()`);
+    assert.deepEqual(checkboxSizes, [16, 28]);
+    await click(invoiceCheckbox);
+    await durable();
+    assert.equal(await run(`document.querySelector('${invoiceCheckbox}').getAttribute('aria-checked')`), 'true');
+    assert.equal((await stored()).state.tasks.find(task => task.id === invoice.id).status, 'done');
+    const completedTheme = await run(`(() => {
+      const card = document.querySelector('${invoiceCard} .calendar-event.done');
+      const style = getComputedStyle(card);
+      const check = getComputedStyle(document.querySelector('${invoiceCheckbox} .task-completion-mark'));
+      return {
+        palette: style.getPropertyValue('--goal-surface').trim(),
+        fill: style.backgroundColor,
+        accent: style.borderLeftColor,
+        leadingWidth: style.borderLeftWidth,
+        check: check.backgroundColor,
+        checkRing: check.backgroundImage,
+        title: getComputedStyle(card.querySelector('.event-title')).color,
+        titleDecoration: getComputedStyle(card.querySelector('.event-title')).textDecorationLine,
+        rowDecoration: getComputedStyle(card.querySelector('strong')).textDecorationLine,
+      };
+    })()`);
+    assert.equal(completedTheme.palette, '#e3e3e3');
+    assert.deepEqual(
+      [completedTheme.fill, completedTheme.accent, completedTheme.leadingWidth],
+      completedTodoStyle,
+    );
+    assert.notEqual(completedTheme.accent, colors[0].accent);
+    assert.equal(completedTheme.check, completedTheme.title);
+    assert.match(completedTheme.checkRing, /radial-gradient.*rgb\(255, 255, 255\)/);
+    assert.equal(completedTheme.titleDecoration, 'line-through');
+    assert.equal(completedTheme.rowDecoration, 'none');
+    assert.equal(await run(`!!document.querySelector('.task-card')`), false);
+    await click(meetingCard);
+    await waitFor(`!!document.querySelector('.task-card[aria-label="Event details"]')`);
+    assert.equal(await run(`!!document.querySelector('.task-card .task-card-footer')`), false);
+    const detailsSurface = `(() => {
+      const style = getComputedStyle(document.querySelector('.task-card'));
+      return [style.backgroundColor, style.borderTopColor, style.borderLeftWidth];
+    })()`;
+    const eventDetailsSurface = await run(detailsSurface);
+    await click(eventOptions);
+    await button('Change to task', eventMenu);
+    await durable();
+    await waitFor(`document.querySelector('${meetingCard}').dataset.entryType === 'task'`);
+    await waitFor(`!!document.querySelector('.task-card[aria-label="Task details"]')`);
+    assert.equal(await run(`!!document.querySelector('.task-card .task-card-footer')`), true);
+    const selectedTaskSlot = await run(`(() => {
+      const style = getComputedStyle(document.querySelector('${meetingCard}.selected'));
+      return [style.backgroundColor, style.borderLeftWidth, style.outlineStyle];
+    })()`);
+    assert.deepEqual(selectedTaskSlot, [await themedTaskFill(meetingCard, 50), '6px', 'none']);
+    assert.deepEqual(await run(detailsSurface), eventDetailsSurface);
+    assert.deepEqual(
+      (await stored()).state.tasks.find(task => task.id === meeting.id),
+      { ...meeting, scheduledTodo: true },
+    );
+
+    await click('.task-card-close');
+    await durable();
+    const recoveryStore = openCalendarStore(dataRoot);
+    const recoverySnapshot = recoveryStore.load('main');
+    const yesterday = cal.addDays(goalToday, -1);
+    const recoveryFixture = cal.blank(yesterday);
+    recoveryFixture.settings = {
+      ...recoverySnapshot.state.settings,
+      useAvailableTime: true,
+      start: 840,
+      end: 1020,
+    };
+    recoveryFixture.goals = [
+      {id:'onboarding', name:'Onboarding', color:'slate', status:'active', recurrence:null},
+      {id:'components', name:'Components', color:'teal', status:'active', recurrence:null},
+    ];
+    recoveryFixture.tasks = [
+      {id:'sketch', goalId:'onboarding', date:yesterday, start:720, title:'Sketch onboarding flow', minutes:60, slotId:'sketch', status:'pending', dependsOn:[]},
+      {id:'review', goalId:'components', date:yesterday, start:780, title:'Review component states', minutes:60, slotId:'review', status:'pending', dependsOn:[]},
+      {id:'handoff', goalId:'components', date:yesterday, start:840, title:'Write handoff notes', minutes:60, slotId:'handoff', status:'pending', dependsOn:['review']},
+      {id:'busy-today', goalId:null, date:goalToday, start:0, title:'Busy today', minutes:1440, slotId:'busy-today', status:'pending', dependsOn:[]},
+    ];
+    recoveryStore.save('main', recoveryFixture, recoverySnapshot.storageVersion);
+    recoveryStore.close();
+    await reloadGoalPage();
+    await waitFor(`[...document.querySelectorAll('.recovery-actions button')].some(button => button.textContent.trim() === 'Undo the changes')`);
+    await button('Review changes');
+    const recoveryDialog = "document.querySelector('dialog.recovery-dialog[open]')";
+    await waitFor(`${recoveryDialog}?.querySelector('h2').textContent === 'Review change'`);
+    await durable();
+    const updatedTasks = (await stored()).state.tasks;
+    const comparison = await run(`(() => {
+      const dialog = ${recoveryDialog};
+      const times = [...dialog.querySelectorAll('.recovery-time-gutter span')];
+      const hourHeight = times[1].offsetTop - times[0].offsetTop;
+      const firstHour = Number(times[0].textContent.slice(0, 2));
+      return [...dialog.querySelectorAll('.recovery-panel')].map(panel => {
+        const label = panel.querySelector('.recovery-panel-label');
+        return {
+          label: label.textContent,
+          labelBackground: getComputedStyle(label).backgroundColor,
+          days: [...panel.querySelectorAll('.recovery-day')].map(column => ({
+            date: column.querySelector('time').dateTime,
+            slots: [...column.querySelectorAll('.recovery-task-slot')].map(slot => {
+              const card = slot.querySelector('.calendar-event');
+              return {
+                title: card.querySelector('.event-title').textContent,
+                range: card.querySelector('.event-minutes').textContent,
+                color: card.dataset.goalColor,
+                start: firstHour * 60 + (slot.offsetTop - 1) * 60 / hourHeight,
+              };
+            }),
+          })),
+        };
+      });
+    })()`);
+    const [before, after] = comparison;
+    assert.deepEqual(comparison.map(panel => [panel.label, panel.labelBackground]), [
+      ['Before', 'rgba(0, 0, 0, 0)'],
+      ['After', 'rgba(0, 0, 0, 0)'],
+    ]);
+    assert.deepEqual(before.days.map(day => [day.date, day.slots.length]), [[yesterday, 3]]);
+    assert.deepEqual(after.days.map(day => [day.date, day.slots.length]), [
+      [cal.addDays(goalToday, 1), 2],
+      [cal.addDays(goalToday, 2), 1],
+    ]);
+    await waitFor(`${recoveryDialog}.querySelectorAll('.recovery-arrows > path').length === 3`);
+    assert.equal(await run(`(() => {
+      const calendar = ${recoveryDialog}.querySelector('.recovery-calendar');
+      const bounds = calendar.getBoundingClientRect();
+      const paths = [...calendar.querySelectorAll('.recovery-arrows > path')];
+      const near = (a, b) => Math.abs(a - b) < 1;
+      return [...calendar.querySelectorAll('[data-recovery-side="before"] [data-recovery-task]')].every(slot => {
+        const source = slot.getBoundingClientRect();
+        const target = calendar.querySelector('[data-recovery-side="after"] [data-recovery-task="' + slot.dataset.recoveryTask + '"]').getBoundingClientRect();
+        return paths.some(path => {
+          const start = path.getPointAtLength(0);
+          const end = path.getPointAtLength(path.getTotalLength());
+          return near(start.x + bounds.left, source.right) && near(start.y + bounds.top, source.top + source.height / 2) &&
+            near(end.x + bounds.left + 2, target.left) && near(end.y + bounds.top, target.top + target.height / 2);
+        });
+      });
+    })()`), true);
+    for (const task of recoveryFixture.tasks.filter(item => item.goalId)) {
+      const updated = updatedTasks.find(item => item.id === task.id);
+      const color = recoveryFixture.goals.find(goal => goal.id === task.goalId).color;
+      for (const [panel, item] of [[before, task], [after, updated]]) {
+        const column = panel.days.find(entry => entry.date === item.date);
+        assert.deepEqual(column.slots.find(slot => slot.title === item.title), {
+          title: item.title,
+          range: `${cal.clockTime(item.start)}–${cal.clockTime(item.start + item.minutes)}`,
+          color,
+          start: item.start,
+        });
+      }
+    }
+    await capture('recovery-review.png');
+    window.setSize(390, 844);
+    await waitFor(`innerWidth < 420`);
+    assert.equal(await run(`${recoveryDialog}.scrollWidth <= ${recoveryDialog}.clientWidth`), true);
+    assert.equal(await run(`(() => {
+      const area = ${recoveryDialog}.querySelector('.recovery-calendar-scroll');
+      const [before, after] = area.querySelectorAll('.recovery-panel');
+      const columns = [...area.querySelectorAll('.day-column')];
+      const firstHour = area.querySelector('.recovery-time-gutter').getBoundingClientRect().top;
+      return area.scrollWidth > area.clientWidth &&
+        after.getBoundingClientRect().left > before.getBoundingClientRect().right &&
+        columns.every(column => Math.abs(column.getBoundingClientRect().top - firstHour) < 1);
+    })()`), true);
+    await click('dialog.recovery-dialog button[aria-label="Close dialog"]');
+    await waitFor(`!${recoveryDialog}`);
+    await button('Review changes');
+    await button('Undo the change', recoveryDialog);
+    await waitFor(`!${recoveryDialog} && !document.querySelector('.recovery')`);
+    await durable();
+    assert.deepEqual((await stored()).state.tasks, recoveryFixture.tasks);
+    console.log('PASS renderer: recovery review displays dated before/after time slots and restores the original schedule on Undo');
+
+
+    window.setSize(1440, 980);
+    const goalPlan = {
+      goalName: "Renderer portfolio",
+      kind: "project",
+      clarification: null,
+      perWeek: null,
+      tasks: [
+        { title: "Pick case studies", minutes: 15, dependsOn: [] },
+        { title: "Outline a case study", minutes: 20, dependsOn: [0] },
+        { title: "Collect screenshots", minutes: 10, dependsOn: [] },
+      ],
+    };
+    await run(`window.goalPlanningFetch = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const url = String(args[0]);
+        if (url.endsWith('/api/plan'))
+          return Response.json({plan:${JSON.stringify(goalPlan)}});
+        const response = await window.goalPlanningFetch(...args);
+        if (!url.endsWith('/api/session')) return response;
+        return Response.json({...await response.json(), connected:true,
+          models:[{id:'synthetic-model', name:'Synthetic model'}]});
+      };
+      window.dispatchEvent(new Event('focus'));`);
+    await button("Create new goals");
+    await waitFor(`!!document.querySelector('dialog[open] textarea')`);
+    await run(`(() => {
+      const input = document.querySelector('dialog[open] textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Build a portfolio');
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    await button("Generate the plan");
+    await waitFor(`document.querySelector('dialog .first-goal-step')?.textContent.includes('Pick case studies')`);
+    assert.equal(await run(`document.querySelector('.goal-repeat-field input[type="checkbox"]').checked`), false);
+    assert.equal(await run(`!!document.querySelector('.plan-editor select option[value="project"]')`), false);
+    await click('.goal-repeat-field input[type="checkbox"]');
+    await assertCircle('.goal-repeat-field input[type="checkbox"]');
+    await waitFor(`document.querySelector('.goal-repeat-field input[type="number"]')?.value === '3'`);
+    await type('.goal-repeat-field input[type="number"]', '4');
+    await durable();
+    assert.equal((await stored()).state.draft.plan.perWeek, 4);
+    await click('.goal-repeat-field input[type="checkbox"]');
+    await waitFor(`document.querySelector('.first-goal-step')?.textContent.includes('Pick case studies')`);
+    assert.equal(await run(`!!document.querySelector('.goal-repeat-field input[type="number"]')`), false);
+    assert.equal(await run(`!!document.querySelector('.dependency-field')`), false);
+    await run(`(() => {
+      const rows = document.querySelectorAll('.editable-task');
+      const handle = rows[2].querySelector('.step-drag-handle');
+      const dataTransfer = new DataTransfer();
+      handle.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer}));
+      rows[0].dispatchEvent(new DragEvent('dragover', {bubbles:true, cancelable:true, dataTransfer}));
+      rows[0].dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer}));
+    })()`);
+    await waitFor(`document.querySelector('.first-goal-step')?.textContent.includes('Collect screenshots')`);
+    assert.equal(await run(`document.querySelector('.editable-task .step-number').textContent.trim()`), "1");
+    assert.equal(await run(`document.querySelector('.editable-task input').value`), "Collect screenshots");
+    await durable();
+    assert.deepEqual((await stored()).state.draft.plan.tasks.map((item) => item.dependsOn), [[], [], [1]]);
+    await run(`(() => {
+      const handle = document.querySelector('.step-drag-handle');
+      handle.focus();
+      handle.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+    })()`);
+    await waitFor(`document.activeElement.getAttribute('aria-label') === 'Reorder step 2'`);
+    await run(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}))`);
+    await waitFor(`document.activeElement.getAttribute('aria-label') === 'Reorder step 3'`);
+    assert.equal((await stored()).state.goals.some((item) => item.name === goalPlan.goalName), false);
+    await button("Confirm first step");
+    await waitFor(`document.querySelector('.todo-goal-group')?.textContent.includes('Outline a case study')`);
+    await durable();
+    let savedGoal = (await stored()).state;
+    const portfolio = savedGoal.goals.find((item) => item.name === goalPlan.goalName);
+    const firstStep = savedGoal.tasks.find((item) => item.goalId === portfolio.id);
+    assert.equal(savedGoal.tasks.filter((item) => item.goalId === portfolio.id).length, 1);
+    assert.equal(firstStep.title, "Pick case studies");
+    const unscheduledSteps = savedGoal.unscheduledGoalTasks.filter((step) => step.goalId === portfolio.id);
+    assert.deepEqual(unscheduledSteps.map((item) => item.title), ["Outline a case study", "Collect screenshots"]);
+    assert.deepEqual(unscheduledSteps[0].dependsOn, [firstStep.id]);
+
+    await window.reload();
+    await waitFor(`!!document.querySelector('.todo-goal-group [aria-label="Schedule Outline a case study"]')`);
+    await click('.todo-goal-group [aria-label="Schedule Outline a case study"]');
+    await type('dialog[open] input[type="date"]', cal.addDays(firstStep.date, 1));
+    await type('dialog[open] input[type="time"]', cal.clockTime(savedGoal.settings.start));
+    await button("Schedule", "document.querySelector('dialog[open]')");
+    await waitFor(`!document.querySelector('dialog[open]')`);
+    await durable();
+    savedGoal = (await stored()).state;
+    assert.equal(savedGoal.tasks.find((item) => item.id === unscheduledSteps[0].id).goalId, portfolio.id);
+    assert.deepEqual(savedGoal.unscheduledGoalTasks.map((item) => item.id), [unscheduledSteps[1].id]);
+    await button("Undo", "document.querySelector('.undo-toast')");
+    await durable();
+    assert.deepEqual((await stored()).state.unscheduledGoalTasks, unscheduledSteps);
+    await button(goalPlan.goalName, "document.querySelector('.goals-rail')");
+    await button("Edit goal", "document.querySelector('dialog[open]')");
+    assert.equal(await run(`!!document.querySelector('.goal-edit-dependencies')`), false);
+    await run(`document.querySelector('.goal-edit-step:nth-child(2) .step-drag-handle')
+      .dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowUp', bubbles:true}))`);
+    await button("Save goal", "document.querySelector('dialog[open]')");
+    await durable();
+    savedGoal = (await stored()).state;
+    assert.deepEqual(savedGoal.goals.find(({id}) => id === portfolio.id).stepOrder,
+      [unscheduledSteps[0].id, firstStep.id, unscheduledSteps[1].id]);
+    assert.deepEqual(savedGoal.unscheduledGoalTasks.find(({id}) => id === unscheduledSteps[0].id).dependsOn, []);
+    assert.deepEqual(savedGoal.tasks.find(({id}) => id === firstStep.id), firstStep);
+    await window.reload();
+    await button(goalPlan.goalName, "document.querySelector('.goals-rail')");
+    await waitFor(`!!document.querySelector('dialog[open] .goal-task-list')`);
+    assert.deepEqual(await run(`[...document.querySelectorAll('dialog[open] .goal-task-list li > span')].map(
+      (item) => item.firstChild.textContent.trim())`), ["Outline a case study", "Pick case studies", "Collect screenshots"]);
+    console.log("PASS renderer: drag and keyboard reorder, first-step approval, booking, Undo and saved goal order");
+
     assert.deepEqual(problems, []);
     exitCode = 0;
   } catch (error) {

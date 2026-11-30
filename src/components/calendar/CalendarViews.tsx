@@ -1,6 +1,7 @@
 import { IconButton } from "../ui/Primitives";
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
 import { EventReservation } from "./EventReservation";
+import { HolidayLabel } from "./HolidayLabel";
 import type { EventDraft, Task, Todo } from "../../types";
 import { CaretLeft, CaretRight, Check } from "@phosphor-icons/react";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
@@ -9,7 +10,7 @@ import * as cal from "../../calendar";
 import type { CalendarState, HolidayLookup, Settings, Slot } from "../../types";
 import { holidayLabel } from "../../holidayDates";
 import { useCalendarQueries } from "../../useCalendarQueries";
-import { GoalStepCheckbox } from "../goals/GoalStepCheckbox";
+import { CalendarTaskCompletionCheckbox } from "../ui/TaskCompletionCheckbox";
 
 import {
   monthStart,
@@ -128,6 +129,7 @@ export function MonthCalendar({
   month,
   state,
   selectedDay,
+  selectedTask,
   today,
   holidays,
   onSelect,
@@ -144,6 +146,7 @@ export function MonthCalendar({
   month: string;
   state: CalendarState;
   selectedDay: string;
+  selectedTask: string | null;
   today: string;
   holidays: HolidayLookup;
   onSelect: (date: string) => void;
@@ -393,32 +396,34 @@ export function MonthCalendar({
                           {Number(date.slice(-2))}
                         </button>
                         {holidays(date).map((holiday) => (
-                          <p
-                            className="holiday-label"
+                          <HolidayLabel
                             key={`${holiday.name}/${holiday.startMinute}`}
-                            title={holidayLabel(holiday)}
-                          >
-                            {holidayLabel(holiday)}
-                          </p>
+                            holiday={holiday}
+                          />
                         ))}
                         {slots.slice(0, 3).map((slot) => {
                           const task = slot.chosen || slot.tasks[0];
+                          const checkable = cal.isCalendarTask(task);
+                          const selected = checkable && slot.tasks.some((item) => item.id === selectedTask);
+                          const color = cal.slotGoalColor(state, slot);
                           return (
                             <div
                               className={
-                                task.goalId ? "month-goal-step" : undefined
+                                checkable ? "month-checkable" : undefined
                               }
+                              data-goal-color={checkable ? color : undefined}
                               key={slot.id}
                             >
                               <button
-                                data-goal-color={cal.slotGoalColor(state, slot)}
-                                className={`month-task ${slot.done ? "done" : ""}`}
+                                data-goal-color={color}
+                                data-entry-type={checkable ? "task" : "event"}
+                                className={`month-task ${slot.done ? "done" : ""} ${selected ? "selected" : ""}`}
                                 onClick={(event) =>
                                   onSlot(slot, event.currentTarget)
                                 }
                                 title={task.title}
                               >
-                                {slot.done && !task.goalId && (
+                                {slot.done && !checkable && (
                                   <Check size={10} />
                                 )}
                                 <span>
@@ -432,8 +437,8 @@ export function MonthCalendar({
                                     : cal.clockTime(slot.start)}
                                 </small>
                               </button>
-                              {task.goalId && (
-                                <GoalStepCheckbox
+                              {checkable && (
+                                <CalendarTaskCompletionCheckbox
                                   state={state}
                                   task={task}
                                   today={today}

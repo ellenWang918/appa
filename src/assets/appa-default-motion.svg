@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="52 12 416 352">
+  <!-- Default motion from appa-bot. The cloud and dot tracks retain the original 30 ms samples. -->
+  <style>
+    .open-eye { transform-box: view-box; transform-origin: 0 0; }
+    .closed-eye { opacity: 0; }
+    .thought-dot { transform-box: fill-box; transform-origin: center; }
+    .cloud-body, .thought-dot, .open-eye, .closed-eye, .solid-pupil {
+      animation-duration: 3240ms;
+      animation-iteration-count: infinite;
+    }
+    .cloud-body { animation-name: cloud-lift; animation-timing-function: step-end; }
+    .thought-dot { animation-name: thought-dot-pulse; animation-timing-function: step-end; }
+    .open-eye { animation-name: blink-aperture; }
+    .closed-eye { animation-name: blink-line; animation-timing-function: linear; }
+    .solid-pupil { animation-name: blink-pupil-settle; animation-timing-function: ease-out; }
+
+    @keyframes cloud-lift {
+      0% { transform: translateY(0.000000px); }
+      9.25925925925926% { transform: translateY(0.017027px); }
+      10.185185185185185% { transform: translateY(0.067528px); }
+      11.11111111111111% { transform: translateY(0.149783px); }
+      12.037037037037036% { transform: translateY(0.260991px); }
+      12.962962962962962% { transform: translateY(0.397365px); }
+      13.88888888888889% { transform: translateY(0.554262px); }
+      14.814814814814813% { transform: translateY(0.726337px); }
+      15.74074074074074% { transform: translateY(0.907732px); }
+      16.666666666666664% { transform: translateY(1.092268px); }
+      17.59259259259259% { transform: translateY(1.273663px); }
+      18.51851851851852% { transform: translateY(1.445738px); }
+      19.444444444444446% { transform: translateY(1.602635px); }
+      20.37037037037037% { transform: translateY(1.739009px); }
+      21.296296296296298% { transform: translateY(1.850217px); }
+      22.22222222222222% { transform: translateY(1.932472px); }
+      23.14814814814815% { transform: translateY(1.982973px); }
+      24.074074074074073% { transform: translateY(2.000000px); }
+      25% { transform: translateY(1.958852px); }
+      25.925925925925924% { transform: translateY(1.836023px); }
+      26.851851851851855% { transform: translateY(1.633351px); }
+      27.77777777777778% { transform: translateY(1.353869px); }
+      28.703703703703702% { transform: translateY(1.001758px); }
+      29.629629629629626% { transform: translateY(0.582288px); }
+      30.555555555555557% { transform: translateY(0.101734px); }
+      31.48148148148148% { transform: translateY(-0.432712px); }
+      32.407407407407405% { transform: translateY(-1.013055px); }
+      33.33333333333333% { transform: translateY(-1.630609px); }
+      34.25925925925926% { transform: translateY(-2.276135px); }
+      35.18518518518518% { transform: translateY(-2.939974px); }
+      36.11111111111111% { transform: translateY(-3.612192px); }
+      37.03703703703704% { transform: translateY(-4.282732px); }
+      37.96296296296296% { transform: translateY(-4.941559px); }
+      38.88888888888889% { transform: translateY(-5.578817px); }
+      39.81481481481482% { transform: translateY(-6.184969px); }
+      40.74074074074074% { transform: translateY(-6.750946px); }
+      41.66666666666667% { transform: translateY(-7.268279px); }
+      42.592592592592595% { transform: translateY(-7.729228px); }
+      43.51851851851852% { transform: translateY(-8.126894px); }
+      44.44444444444444% { transform: translateY(-8.455329px); }
+      45.370370370370374% { transform: translateY(-8.709617px); }
+      46.2962962962963% { transform: translateY(-8.885953px); }
+      47.22222222222222% { transform: translateY(-8.981699px); }
+      48.148148148148145% { transform: translateY(-8.998193px); }
+      49.074074074074076% { transform: translateY(-8.971178px); }
+      50% { transform: translateY(-8.912316px); }
+      50.92592592592593% { transform: translateY(-8.822882px); }
+      51.85185185185185% { transform: translateY(-8.704811px); }
+      52.77777777777778% { transform: translateY(-8.560660px); }
+      53.70370370370371% { transform: translateY(-8.393549px); }
+      54.629629629629626% { transform: translateY(-8.207095px); }
+      55.55555555555556% { transform: translateY(-8.005335px); }
+      56.481481481481474% { transform: translateY(-7.792635px); }
+      57.407407407407405% { transform: translateY(-7.573602px); }
+      58.333333333333336% { transform: translateY(-7.352974px); }
+      59.25925925925925% { transform: translateY(-7.135530px); }
+      60.18518518518518% { transform: translateY(-6.925975px); }
+      61.111111111111114% { transform: translateY(-6.728846px); }
+      62.03703703703704% { transform: translateY(-6.548410px); }
+      62.96296296296296% { transform: translateY(-6.388573px); }
+      63.888888888888886% { transform: translateY(-6.252796px); }
+      64.81481481481481% { transform: translateY(-6.144016px); }
+      65.74074074074075% { transform: translateY(-6.064589px); }
+      66.66666666666666% { transform: translateY(-6.016235px); }
+      67.5925925925926% { transform: translateY(-6.000000px); }
+      68.51851851851852% { transform: translateY(-5.977556px); }
+      69.44444444444444% { transform: translateY(-5.910558px); }
+      70.37037037037037% { transform: translateY(-5.800010px); }
+      71.29629629629629% { transform: translateY(-5.647565px); }
+      72.22222222222221% { transform: translateY(-5.455504px); }
+      73.14814814814815% { transform: translateY(-5.226702px); }
+      74.07407407407408% { transform: translateY(-4.964582px); }
+      75% { transform: translateY(-4.673066px); }
+      75.92592592592592% { transform: translateY(-4.356516px); }
+      76.85185185185185% { transform: translateY(-4.019668px); }
+      77.77777777777779% { transform: translateY(-3.667563px); }
+      78.70370370370371% { transform: translateY(-3.305469px); }
+      79.62962962962963% { transform: translateY(-2.938804px); }
+      80.55555555555556% { transform: translateY(-2.573055px); }
+      81.48148148148148% { transform: translateY(-2.213695px); }
+      82.4074074074074% { transform: translateY(-1.866100px); }
+      83.33333333333334% { transform: translateY(-1.535471px); }
+      84.25925925925925% { transform: translateY(-1.226757px); }
+      85.18518518518519% { transform: translateY(-0.944575px); }
+      86.11111111111111% { transform: translateY(-0.693148px); }
+      87.03703703703704% { transform: translateY(-0.476239px); }
+      87.96296296296296% { transform: translateY(-0.297093px); }
+      88.88888888888889% { transform: translateY(-0.158391px); }
+      89.81481481481481% { transform: translateY(-0.062208px); }
+      90.74074074074075% { transform: translateY(-0.009982px); }
+      91.66666666666666% { transform: translateY(0.000000px); }
+      100% { transform: translateY(0.000000px); }
+    }
+
+    @keyframes thought-dot-pulse {
+      0% { transform: translateY(0.000000px) scale(1.000000); }
+      28.703703703703702% { transform: translateY(0.003169px) scale(1.000189); }
+      29.629629629629626% { transform: translateY(0.050430px) scale(1.003002); }
+      30.555555555555557% { transform: translateY(0.152628px) scale(1.009085); }
+      31.48148148148148% { transform: translateY(0.305837px) scale(1.018205); }
+      32.407407407407405% { transform: translateY(0.504168px) scale(1.030010); }
+      33.33333333333333% { transform: translateY(0.740000px) scale(1.044048); }
+      34.25925925925926% { transform: translateY(1.004270px) scale(1.059778); }
+      35.18518518518518% { transform: translateY(1.286821px) scale(1.076597); }
+      36.11111111111111% { transform: translateY(1.576797px) scale(1.093857); }
+      37.03703703703704% { transform: translateY(1.863052px) scale(1.110896); }
+      37.96296296296296% { transform: translateY(2.134587px) scale(1.127059); }
+      38.88888888888889% { transform: translateY(2.380967px) scale(1.141724); }
+      39.81481481481482% { transform: translateY(2.592723px) scale(1.154329); }
+      40.74074074074074% { transform: translateY(2.761718px) scale(1.164388); }
+      41.66666666666667% { transform: translateY(2.881457px) scale(1.171515); }
+      42.592592592592595% { transform: translateY(2.947338px) scale(1.175437); }
+      43.51851851851852% { transform: translateY(2.955438px) scale(1.175919); }
+      44.44444444444444% { transform: translateY(2.887564px) scale(1.171879); }
+      45.370370370370374% { transform: translateY(2.741907px) scale(1.163209); }
+      46.2962962962963% { transform: translateY(2.526518px) scale(1.150388); }
+      47.22222222222222% { transform: translateY(2.253298px) scale(1.134125); }
+      48.148148148148145% { transform: translateY(1.937345px) scale(1.115318); }
+      49.074074074074076% { transform: translateY(1.596119px) scale(1.095007); }
+      50% { transform: translateY(1.248477px) scale(1.074314); }
+      50.92592592592593% { transform: translateY(0.913629px) scale(1.054383); }
+      51.85185185185185% { transform: translateY(0.610078px) scale(1.036314); }
+      52.77777777777778% { transform: translateY(0.354599px) scale(1.021107); }
+      53.70370370370371% { transform: translateY(0.161310px) scale(1.009602); }
+      54.629629629629626% { transform: translateY(0.040893px) scale(1.002434); }
+      55.55555555555556% { transform: translateY(0.000000px) scale(1.000000); }
+      56.481481481481474% { transform: translateY(0.040404px) scale(1.002405); }
+      57.407407407407405% { transform: translateY(0.157081px) scale(1.009350); }
+      58.333333333333336% { transform: translateY(0.336937px) scale(1.020056); }
+      59.25925925925925% { transform: translateY(0.559785px) scale(1.033321); }
+      60.18518518518518% { transform: translateY(0.800614px) scale(1.047656); }
+      61.111111111111114% { transform: translateY(1.032396px) scale(1.061452); }
+      62.03703703703704% { transform: translateY(1.229117px) scale(1.073162); }
+      62.96296296296296% { transform: translateY(1.368698px) scale(1.081470); }
+      63.888888888888886% { transform: translateY(1.435473px) scale(1.085445); }
+      64.81481481481481% { transform: translateY(1.429062px) scale(1.085063); }
+      65.74074074074075% { transform: translateY(1.372542px) scale(1.081699); }
+      66.66666666666666% { transform: translateY(1.271552px) scale(1.075688); }
+      67.5925925925926% { transform: translateY(1.132975px) scale(1.067439); }
+      68.51851851851852% { transform: translateY(0.966255px) scale(1.057515); }
+      69.44444444444444% { transform: translateY(0.782752px) scale(1.046592); }
+      70.37037037037037% { transform: translateY(0.594973px) scale(1.035415); }
+      71.29629629629629% { transform: translateY(0.415715px) scale(1.024745); }
+      72.22222222222221% { transform: translateY(0.257193px) scale(1.015309); }
+      73.14814814814815% { transform: translateY(0.130211px) scale(1.007751); }
+      74.07407407407408% { transform: translateY(0.043421px) scale(1.002585); }
+      75% { transform: translateY(0.002740px) scale(1.000163); }
+      75.92592592592592% { transform: translateY(0.000000px) scale(1.000000); }
+      100% { transform: translateY(0.000000px) scale(1.000000); }
+    }
+
+    @keyframes blink-aperture {
+      0% { transform: scaleY(1); opacity: 1; animation-timing-function: cubic-bezier(.53, .02, .8, .55); }
+      2.518518518518518% { opacity: 1; }
+      2.7777777777777777% { transform: scaleY(.09); opacity: 0; }
+      4.320987654320987% { transform: scaleY(.09); opacity: 0; animation-timing-function: cubic-bezier(.2, .65, .3, 1); }
+      4.7407407407407405% { opacity: 1; }
+      7.4074074074074066% { transform: scaleY(1); opacity: 1; }
+      100% { transform: scaleY(1); opacity: 1; }
+    }
+
+    @keyframes blink-line {
+      0% { opacity: 0; }
+      2.518518518518518% { opacity: 0; }
+      2.7777777777777777% { opacity: 1; }
+      4.320987654320987% { opacity: 1; }
+      4.7407407407407405% { opacity: 0; }
+      100% { opacity: 0; }
+    }
+
+    @keyframes blink-pupil-settle {
+      0% { transform: translate(0, 0); }
+      2.7777777777777777% { transform: translate(0, 0); }
+      4.320987654320987% { transform: translate(-8px, 2px); }
+      7.4074074074074066% { transform: translate(0, 0); }
+      100% { transform: translate(0, 0); }
+    }
+  </style>
+  <defs>
+    <rect id="glance-aperture" x="-61" y="-25.5" width="122" height="51" rx="25.5"/>
+    <clipPath id="eye-opening">
+      <use href="#glance-aperture"/>
+    </clipPath>
+  </defs>
+  <g class="cloud-body">
+    <path fill="#1a191d" d="M144 152 C142 92 187 26 251 25 C300 23 343 51 358 98 C405 87 450 117 456 164 C464 216 427 268 368 273 C355 322 319 353 271 351 C240 351 216 339 198 320 C159 339 119 332 90 310 C65 289 55 252 64 220 C74 184 103 160 144 152 Z"/>
+    <g transform="translate(257 211) rotate(-9)">
+      <g class="open-eye">
+        <use href="#glance-aperture" fill="#fff"/>
+        <g clip-path="url(#eye-opening)">
+          <circle class="solid-pupil" cx="39" cy="-13" r="19" fill="#1a191d"/>
+        </g>
+      </g>
+      <path class="closed-eye" d="M-60 0 H60" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+    </g>
+  </g>
+  <circle class="thought-dot" cx="405" cy="320" r="21" fill="#c82240"/>
+</svg>

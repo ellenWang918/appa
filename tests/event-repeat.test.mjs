@@ -210,3 +210,40 @@ test("Repeat backups validate intervals, identities, exceptions and occurrence r
   const old = c.seed(today);
   assert.deepEqual(reload(old).tasks, old.tasks);
 });
+
+test("Deleting this and following events preserves earlier occurrences and restores the series with Undo", () => {
+  let state = create("weekly");
+  state = c.completeTask(state, occurrence(state, today).id, today);
+  const selected = occurrence(state, "2026-10-24");
+  state = c.editTask(state, selected.id, { ...event, date: "2026-10-25" }, today);
+  state = c.completeTask(state, occurrence(state, "2026-10-31").id, "2026-10-31");
+  state = c.removeEvent(state, occurrence(state, "2026-11-07").id);
+  state = c.createEvent(state, { ...event, title: "Separate booking", date: "2026-11-08" }, today);
+
+  const deleted = c.removeEvent(state, selected.id, "following");
+  assert.equal(deleted.revision, state.revision + 1);
+  assert.equal(occurrence(deleted, today).status, "done");
+  assert.equal(deleted.eventSeries[0].until, "2026-10-23");
+  assert.deepEqual(deleted.eventSeries[0].excludedDates, []);
+  assert.equal(occurrence(deleted, "2026-10-25"), undefined);
+  assert.equal(occurrence(deleted, "2026-10-31"), undefined);
+  assert.equal(occurrence(deleted, "2026-11-14"), undefined);
+  assert.equal(occurrence(deleted, "2026-11-08").title, "Separate booking");
+  assert.deepEqual(reload(deleted).eventSeries, deleted.eventSeries);
+  const restored = c.undoChange(deleted);
+  assert.deepEqual(restored.eventSeries, state.eventSeries);
+  assert.deepEqual(restored.tasks, state.tasks);
+});
+
+test("Deleting the first all-day occurrence and all following events removes its template", () => {
+  const state = create("daily", { allDay: true });
+  const deleted = c.removeEvent(state, state.tasks[0].id, "following");
+  assert.deepEqual(deleted.tasks, []);
+  assert.deepEqual(deleted.eventSeries, []);
+  assert.deepEqual(c.allDaySlotsFor(reload(deleted), "2026-10-18"), []);
+  const standalone = create("none");
+  assert.throws(
+    () => c.removeEvent(standalone, standalone.tasks[0].id, "following"),
+    /recurring event is no longer available/,
+  );
+});

@@ -16,6 +16,7 @@ import {
   goalFor,
   calendarForEvent,
   availableHours,
+  prerequisiteEnd,
   slotsFor,
   applyCalendarMoves,
   taskFor,
@@ -300,19 +301,16 @@ export function proposeCalendarMoves(
       task.goalId === null
         ? { start: 0, end: 1440 }
         : availableHours(state.settings);
+    const prerequisite = prerequisiteEnd(working, task);
+    if (prerequisite === undefined)
+      throw new Error("Schedule unfinished prerequisites before moving this task.");
     let placed = false;
     for (
       let date = destination.from > today ? destination.from : today;
       date <= destination.to && !placed;
       date = addDays(date, 1)
     ) {
-      if (
-        task.dependsOn.some((key) => {
-          const before = working.tasks.find((item) => item.id === key);
-          return before?.status === "pending" && before.date >= date;
-        })
-      )
-        continue;
+      if (prerequisite && date < prerequisite.date) continue;
       if (task.allDay) {
         if (date >= query.from && date <= query.to) continue;
         moves.push({
@@ -333,6 +331,7 @@ export function proposeCalendarMoves(
         hours.start,
         destination.start,
         date === today ? Math.ceil(minute / 15) * 15 : 0,
+        date === prerequisite?.date ? prerequisite.start : 0,
       );
       const end = Math.min(hours.end, destination.end);
       for (

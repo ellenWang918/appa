@@ -37,6 +37,12 @@ type TextSpan = { start: number; end: number };
 const chipControl = (chip: Chip): ChipControl =>
   chip.endpoint === "end" ? "endTime" : chip.kind;
 
+const dailyRepeatLabels: Readonly<Record<string, string>> = {
+  "every morning": "Every morning",
+  "every afternoon": "Every afternoon",
+  "every evening": "Every evening",
+};
+
 const rangeText = (start: number, end: number) =>
   `${clockTime(start)} to ${clockTime(end)}`;
 
@@ -193,6 +199,9 @@ export function InlineEventInput({
   onSubmit: () => void;
 }) {
   const t = useInterfaceText();
+  const eventHint = t("Add an event, e.g. Lunch tomorrow at 1pm…");
+  const goalHint = t("Plan a new goal with appa…");
+  const hintSummary = t("Add an event or plan a new goal…");
   const editor = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
@@ -351,6 +360,8 @@ export function InlineEventInput({
       : token.text;
     const timeText =
       details.start !== undefined ? clockTime(details.start) : token.text;
+    const repeatText =
+      dailyRepeatLabels[token.text.toLowerCase().replace(/\s+/g, " ")];
     const label =
       token.kind === "date"
         ? dateText
@@ -359,7 +370,7 @@ export function InlineEventInput({
           : token.kind === "duration" && details.minutes !== undefined
             ? t("{minutes} min", { minutes: details.minutes })
             : token.kind === "repeat" && details.repeat
-              ? t(eventRepeatLabel(details.repeat))
+              ? t(repeatText ?? eventRepeatLabel(details.repeat))
               : token.kind === "allDay"
                 ? t("All day")
                 : token.text;
@@ -755,10 +766,28 @@ export function InlineEventInput({
       }
       changes = { time: rangeText(range.start, end), duration: "" };
     } else if (picker === "repeat") {
+      if (repeat === details.repeat) {
+        closePicker();
+        return;
+      }
+      const hasDate = pickerGroup.tokens.some(({ kind }) => kind === "date");
+      const startDate =
+        recurringDate?.date ??
+        (details.repeat === "daily" && !hasDate ? details.date : undefined);
       changes = {
         repeat: repeat === "none" ? "" : eventRepeatLabel(repeat).toLowerCase(),
-        ...(recurringDate?.date ? { date: recurringDate.date } : {}),
+        ...(startDate ? { date: startDate } : {}),
       };
+      if (
+        details.start !== undefined &&
+        pickerGroup.tokens.some(
+          ({ kind, text }) => kind === "repeat" && dateMeridiem(text),
+        )
+      ) {
+        changes.time = range
+          ? rangeText(range.start, range.end)
+          : clockTime(details.start) + unfinishedRange;
+      }
       dateStart = recurringDate?.start;
     } else {
       if (
@@ -802,14 +831,13 @@ export function InlineEventInput({
         className="composer-text"
         role="textbox"
         aria-label={t("Message appa")}
+        aria-placeholder={hintSummary}
         aria-multiline="true"
         aria-readonly={disabled}
         aria-describedby={describedBy}
         aria-controls={controls}
         contentEditable={!disabled}
         suppressContentEditableWarning
-        data-empty={!value}
-        data-placeholder={t("Add an event, e.g. Lunch tomorrow at 1pm…")}
         spellCheck={false}
         onInput={changed}
         onBlur={(event) => {
@@ -920,6 +948,16 @@ export function InlineEventInput({
         onCopy={(event) => copySelection(event)}
         onCut={(event) => copySelection(event, true)}
       />
+      {!value && (
+        <div className="composer-hints" aria-hidden="true">
+          <div className="composer-hint-pages">
+            <span>{eventHint}</span>
+            <span>{goalHint}</span>
+            <span>{eventHint}</span>
+          </div>
+          <span className="composer-hint-summary">{hintSummary}</span>
+        </div>
+      )}
       {picker && (
         <div
           className="composer-token-picker"

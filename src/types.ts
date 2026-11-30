@@ -23,8 +23,10 @@ export interface EventSeries {
   start: number;
   minutes: number;
   allDay?: boolean;
+  scheduledTodo?: true;
   excludedDates: string[];
 }
+export type EventDeletionScope = "occurrence" | "following";
 export interface Settings {
   useAvailableTime: boolean;
   start: number;
@@ -62,6 +64,7 @@ export interface Plan {
 export interface PlannerDraft {
   intention: string;
   plan: Plan | null;
+  source?: "ai" | "manual";
 }
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -79,11 +82,26 @@ export interface Goal {
   visible?: boolean;
   status: "active" | "later";
   recurrence: Recurrence | null;
+  scheduleStepsIndividually?: true;
+  stepOrder?: string[];
 }
+export interface GoalTaskTime {
+  date: string;
+  start: number;
+}
+export interface UnscheduledGoalTask {
+  id: string;
+  goalId: string;
+  title: string;
+  minutes: number;
+  dependsOn: string[];
+  suggestion?: GoalTaskTime;
+}
+export type SchedulableTodo = Todo | UnscheduledGoalTask;
 export interface Task {
   id: string;
   calendarId?: string;
-  // null identifies a standalone event with a fixed date and time.
+  // null identifies a personal calendar entry.
   goalId: string | null;
   title: string;
   minutes: number;
@@ -95,6 +113,7 @@ export interface Task {
   activityId?: string;
   occurrenceKey?: string;
   allDay?: boolean;
+  scheduledTodo?: true;
   eventSeriesId?: string;
   eventOccurrenceDate?: string;
 }
@@ -164,7 +183,12 @@ export interface RecoveryChange {
   id: string;
   title: string;
   from: string;
+  fromStart: number;
   to: string;
+  toStart: number;
+  minutes: number;
+  color?: GoalColor;
+  entryType: "task" | "event";
   status: TaskStatus;
 }
 export interface CalendarState {
@@ -186,6 +210,7 @@ export interface CalendarState {
   settings: Settings;
   goals: Goal[];
   tasks: Task[];
+  unscheduledGoalTasks?: UnscheduledGoalTask[];
   todos?: Todo[];
   eventSeries?: EventSeries[];
   choices: Record<string, string>;
@@ -193,6 +218,8 @@ export interface CalendarState {
 export interface ScheduleOptions {
   later?: boolean;
   today?: string;
+  minute?: number;
+  projectStart?: GoalTaskTime | null;
 }
 export interface Account {
   id: string;

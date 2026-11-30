@@ -50,6 +50,7 @@ else {
         minWidth: 800,
         minHeight: 640,
         title: "appa",
+        icon: path.join(app.getAppPath(), "build", "appa.png"),
         backgroundColor: "#ffffff",
         show: false,
         autoHideMenuBar: true,

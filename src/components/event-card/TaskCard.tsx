@@ -1,19 +1,28 @@
 import { useActionGuard } from "../workspace/ActionGuard";
-import { IconButton } from "../ui/Primitives";
+import { Dialog, IconButton } from "../ui/Primitives";
 import { useEffect, useId, useRef, useState } from "react";
+import type { RefObject } from "react";
 import {
   ArrowRight,
   CalendarDots,
+  Check,
   Copy,
   CopySimple,
   DotsThree,
   ListChecks,
   LockSimple,
   Square,
+  CheckSquare,
   Trash,
   X,
 } from "@phosphor-icons/react";
-import type { CalendarState, Task, TaskEdit } from "../../types";
+import type {
+  CalendarState,
+  EventDeletionScope,
+  Task,
+  TaskEdit,
+} from "../../types";
+import { errorMessage } from "../../errors";
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
 import { TaskEditor } from "./TaskEditor";
 import { clockTime } from "../../calendar";
@@ -28,11 +37,13 @@ export function TaskCard({
   task,
   anchor,
   today,
+  pendingChoiceFocus,
   onClose,
   onSave,
   onToggleCompletion,
   onCopy,
   onDuplicate,
+  onConvertToScheduledTodo,
   onRemoveDate,
   onRemove,
   onTask,
@@ -42,13 +53,15 @@ export function TaskCard({
   task: Task;
   anchor: HTMLElement | null;
   today: string;
+  pendingChoiceFocus: RefObject<string | null>;
   onClose: () => void;
   onSave: (edit: TaskEdit) => void;
   onToggleCompletion: () => void;
   onCopy: (text: string) => void;
   onDuplicate: () => void;
+  onConvertToScheduledTodo: () => void;
   onRemoveDate: () => void;
-  onRemove: () => void;
+  onRemove: (scope?: EventDeletionScope) => void;
   onTask: (task: Task) => void;
   onChoice: (task: Task) => void;
 }) {
@@ -56,16 +69,22 @@ export function TaskCard({
   const guard = useActionGuard();
   const { ref, position } = useFloatingCard(anchor);
   const editButton = useRef<HTMLButtonElement>(null);
+  const selectedChoice = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<TaskField | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmFutureDeletion, setConfirmFutureDeletion] = useState(false);
+  const [futureDeletionError, setFutureDeletionError] = useState("");
   const menuId = useId();
   const menuRoot = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const goal = cal.goalFor(state, task);
   const standalone = task.goalId === null;
+  const isTask = cal.isCalendarTask(task);
   const calendar = cal.calendarForEvent(state, task);
-  const groupName = goal?.name ?? calendar?.name ?? t("Event");
+  const entryType = isTask ? t("Task") : t("Event");
+  const optionsLabel = isTask ? t("Task options") : t("Event options");
+  const groupName = goal?.name ?? calendar?.name ?? entryType;
   const dateLabel = cal
     .dateLabel(
       task.date,
@@ -104,13 +123,20 @@ export function TaskCard({
   const canDuplicate =
     standalone || (goal?.status === "active" && !goal.recurrence);
   const canRemove = standalone || task.status === "pending";
-  const deleteLabel = standalone
+  const deleteLabel = task.scheduledTodo
     ? series
-      ? t("Delete this occurrence")
-      : t("Delete event")
-    : task.activityId
-      ? t("Skip this occurrence")
-      : t("Delete step");
+      ? t("Delete this task")
+      : t("Delete task")
+    : standalone
+      ? series
+        ? t("Delete this event")
+        : t("Delete event")
+      : task.activityId
+        ? t("Skip this occurrence")
+        : t("Delete step");
+  const deleteFollowingLabel = isTask
+    ? t("Delete all future occurrences")
+    : t("Delete all future events");
 
   function closeMenu(restoreFocus = false) {
     setMenuOpen(false);
@@ -130,18 +156,24 @@ export function TaskCard({
   }
 
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, []);
-  useEffect(() => {
-    if (!editing) editButton.current?.focus({ preventScroll: true });
-  }, [editing]);
+    if (editing) return;
+    const restoreChoice = pendingChoiceFocus.current === task.id;
+    if (restoreChoice) pendingChoiceFocus.current = null;
+    const choice = selectedChoice.current;
+    if (choice && (restoreChoice || document.activeElement === choice)) {
+      choice.focus({ preventScroll: true });
+      return;
+    }
+    const edit = editButton.current;
+    (edit && !edit.disabled ? edit : ref.current)?.focus({ preventScroll: true });
+  }, [editing, pendingChoiceFocus, ref, task.id]);
   useEffect(() => {
     if (menuOpen)
       menu.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [menuOpen]);
   useEffect(() => {
     function onPointer(event: PointerEvent) {
-      if (guard.confirming()) return;
+      if (guard.confirming() || confirmFutureDeletion) return;
       const target = event.target;
       if (
         menuOpen &&
@@ -157,7 +189,7 @@ export function TaskCard({
         onClose();
     }
     function onKey(event: KeyboardEvent) {
-      if (guard.confirming()) return;
+      if (guard.confirming() || confirmFutureDeletion) return;
       if (event.key === "Escape") {
         event.preventDefault();
         if (menuOpen) closeMenu(true);
@@ -174,7 +206,7 @@ export function TaskCard({
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
     };
-  }, [anchor, onClose, editing, menuOpen]);
+  }, [anchor, onClose, editing, menuOpen, confirmFutureDeletion]);
 
   const properties = <EventCardProperties task={task} groupName={groupName} />;
   return (
@@ -182,13 +214,15 @@ export function TaskCard({
       ref={ref}
       className="task-card"
       data-goal-color={goal?.color ?? calendar?.color}
+      data-entry-type={isTask ? "task" : "event"}
       role="region"
-      aria-label={standalone ? t("Event details") : t("Task details")}
+      aria-label={isTask ? t("Task details") : t("Event details")}
       tabIndex={-1}
       style={position}
       onKeyDown={(event) => {
         if (
           editing ||
+          confirmFutureDeletion ||
           guard.confirming() ||
           event.altKey ||
           event.shiftKey ||
@@ -209,14 +243,14 @@ export function TaskCard({
       }}
     >
       <header className="event-card-header">
-        {standalone ? t("Event") : t("Task")}
+        {entryType}
         <div className="event-card-header-actions">
           {!editing && (
             <div className="event-card-menu-root" ref={menuRoot}>
               <IconButton
                 buttonRef={menuTrigger}
                 className="event-card-menu-trigger"
-                aria-label={standalone ? t("Event options") : t("Task options")}
+                aria-label={optionsLabel}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-controls={menuOpen ? menuId : undefined}
@@ -237,9 +271,7 @@ export function TaskCard({
                   id={menuId}
                   ref={menu}
                   role="menu"
-                  aria-label={
-                    standalone ? t("Event options") : t("Task options")
-                  }
+                  aria-label={optionsLabel}
                   onKeyDown={(event) => {
                     const items = [
                       ...event.currentTarget.querySelectorAll("button"),
@@ -291,12 +323,24 @@ export function TaskCard({
                       <kbd aria-hidden="true">Ctrl+D</kbd>
                     </button>
                   )}
-                  {standalone && (
+                  {!isTask && (
                     <button
                       type="button"
                       role="menuitem"
                       tabIndex={-1}
                       className="event-card-menu-section"
+                      onClick={() => runMenuAction(onConvertToScheduledTodo)}
+                    >
+                      <CheckSquare size={17} aria-hidden="true" />
+                      {t("Change to task")}
+                    </button>
+                  )}
+                  {standalone && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      className={task.scheduledTodo ? "event-card-menu-section" : undefined}
                       onClick={() => runMenuAction(onRemoveDate)}
                     >
                       <ListChecks size={17} aria-hidden="true" />
@@ -310,11 +354,31 @@ export function TaskCard({
                       tabIndex={-1}
                       aria-keyshortcuts="Delete"
                       className="event-card-menu-section event-card-menu-delete"
+                      data-action="destructive"
                       onClick={() => runMenuAction(onRemove)}
                     >
                       <Trash size={17} aria-hidden="true" />
                       {deleteLabel}
                       <kbd aria-hidden="true">Delete</kbd>
+                    </button>
+                  )}
+                  {series && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      aria-haspopup="dialog"
+                      className="event-card-menu-delete"
+                      data-action="destructive"
+                      onClick={() =>
+                        runMenuAction(() => {
+                          setFutureDeletionError("");
+                          setConfirmFutureDeletion(true);
+                        })
+                      }
+                    >
+                      <Trash size={17} aria-hidden="true" />
+                      {deleteFollowingLabel}
                     </button>
                   )}
                 </div>
@@ -325,7 +389,7 @@ export function TaskCard({
             showTooltip={false}
             className="task-card-close"
             aria-label={
-              standalone ? t("Close event details") : t("Close task details")
+              isTask ? t("Close task details") : t("Close event details")
             }
             onClick={() => {
               onClose();
@@ -336,6 +400,54 @@ export function TaskCard({
           </IconButton>
         </div>
       </header>
+      {confirmFutureDeletion && (
+        <Dialog
+          title={isTask ? t("Delete all future occurrences?") : t("Delete all future events?")}
+          onClose={() => setConfirmFutureDeletion(false)}
+        >
+          <div className="dialog-body">
+            <p>
+              {t(
+                "Delete “{title}” on {date} and all later occurrences in this series.",
+                { title: task.title, date: dateLabel },
+              )}
+            </p>
+            <p className="small muted">
+              {t("Undo is available until your next change or reload.")}
+            </p>
+            {futureDeletionError && (
+              <p className="inline-error" role="alert">
+                {t(futureDeletionError)}
+              </p>
+            )}
+            <div className="dialog-actions">
+              <button
+                autoFocus
+                type="button"
+                className="secondary"
+                onClick={() => setConfirmFutureDeletion(false)}
+              >
+                {t("Cancel")}
+              </button>
+              <button
+                type="button"
+                className="primary danger-action"
+                data-action="destructive"
+                onClick={() => {
+                  try {
+                    onRemove("following");
+                    setConfirmFutureDeletion(false);
+                  } catch (caught) {
+                    setFutureDeletionError(errorMessage(caught));
+                  }
+                }}
+              >
+                {deleteFollowingLabel}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {editing ? (
         <TaskEditor
           key={task.id}
@@ -372,55 +484,69 @@ export function TaskCard({
           {task.status === "pending" && slot && slot.tasks.length > 1 && (
             <fieldset className="task-card-choices">
               <legend>{t("Choose one activity")}</legend>
-              {slot.tasks.map((item) => (
-                <label key={item.id}>
-                  <input
-                    type="radio"
-                    name={`task-card-${slot.id}`}
-                    checked={slot.chosen?.id === item.id}
-                    disabled={cal.isBlocked(state, item)}
-                    onChange={() => onChoice(item)}
-                  />
-                  <span>
-                    {item.title}
-                    <small>
-                      {item.minutes} {t("min")}
-                    </small>
-                  </span>
-                </label>
-              ))}
+              <div className="task-choice-grid">
+                {slot.tasks.map((item) => (
+                  <label key={item.id}>
+                    <input
+                      ref={
+                        slot.chosen?.id === item.id ? selectedChoice : undefined
+                      }
+                      className="sr-only"
+                      type="radio"
+                      name={`task-card-${slot.id}`}
+                      value={item.id}
+                      checked={slot.chosen?.id === item.id}
+                      disabled={cal.isBlocked(state, item)}
+                      onChange={() => onChoice(item)}
+                    />
+                    <span>
+                      <strong>{item.title}</strong>
+                      <small>
+                        {item.minutes} {t("min")}
+                      </small>
+                    </span>
+                    <Check
+                      className="task-choice-mark"
+                      size={16}
+                      aria-hidden="true"
+                    />
+                  </label>
+                ))}
+              </div>
             </fieldset>
           )}
-          <div className="task-card-footer">
-            <div className="task-card-actions">
-              <button
-                ref={editButton}
-                className="task-card-secondary"
-                disabled={task.status !== "pending"}
-                onClick={() => setEditing("title")}
-              >
-                {t("Edit")}
-              </button>
-              <button
-                className={
-                  task.status === "done"
-                    ? "task-card-secondary"
-                    : "task-card-primary"
-                }
-                disabled={task.status !== "done" && !canComplete}
-                onClick={onToggleCompletion}
-              >
-                {task.status === "done"
-                  ? t("Mark as incomplete")
-                  : t("Mark as complete")}
-              </button>
+          {isTask && (
+            <div className="task-card-footer">
+              <div className="task-card-actions">
+                <button
+                  ref={editButton}
+                  className="task-card-secondary"
+                  disabled={task.status !== "pending"}
+                  onClick={() => setEditing("title")}
+                >
+                  {t("Edit")}
+                </button>
+                <button
+                  className={
+                    task.status === "done"
+                      ? "task-card-secondary"
+                      : "task-card-primary"
+                  }
+                  disabled={task.status !== "done" && !canComplete}
+                  onClick={onToggleCompletion}
+                >
+                  {task.status === "done"
+                    ? t("Mark as incomplete")
+                    : t("Mark as complete")}
+                </button>
+              </div>
+              {task.status === "pending" && task.date !== today && (
+                <p className="task-card-hint">
+                  {t("Available to complete on the scheduled day.")}
+                </p>
+              )}
             </div>
-            {task.status === "pending" && task.date !== today && (
-              <p className="task-card-hint">
-                {t("Available to complete on the scheduled day.")}
-              </p>
-            )}
-          </div>
+          )}
         </>
       )}
       {later.length > 0 && (

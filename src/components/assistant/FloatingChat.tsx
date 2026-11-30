@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUp, Sparkle } from "@phosphor-icons/react";
-import appaMark from "../../../build/appa.svg";
+import appaCharacter from "../../../build/appa.svg";
+import appaDefaultMotion from "../../assets/appa-default-motion.svg";
 import type {
   ChatMessage,
   Plan,
@@ -46,7 +47,11 @@ export function FloatingChat({
   const [result, setResult] = useState<AssistantResult | null>(null);
   const [selection, setSelection] = useState<string[]>([]);
   const [intention, setIntention] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    "send" | "preview" | "apply" | null
+  >(null);
+  const busy = pendingAction !== null;
+  const sending = pendingAction === "send";
   const [error, setError] = useState("");
   const auth = useChatgptConnection(true);
   const root = useRef<HTMLElement>(null);
@@ -100,7 +105,7 @@ export function FloatingChat({
     const model = auth.connection?.models[0]?.id;
     if (!text || lock.current || !model || !auth.connection?.connected) return;
     lock.current = true;
-    setBusy(true);
+    setPendingAction("send");
     setError("");
     const conversation = [...messages, { role: "user" as const, text }];
     setMessages(conversation);
@@ -138,13 +143,13 @@ export function FloatingChat({
       setError(errorMessage(caught));
     } finally {
       lock.current = false;
-      setBusy(false);
+      setPendingAction(null);
     }
   }
   async function preview() {
     if (!result?.selectionId || lock.current || !selection.length) return;
     lock.current = true;
-    setBusy(true);
+    setPendingAction("preview");
     setError("");
     try {
       await flushCalendar(state);
@@ -165,13 +170,13 @@ export function FloatingChat({
       setError(errorMessage(error));
     } finally {
       lock.current = false;
-      setBusy(false);
+      setPendingAction(null);
     }
   }
   async function apply() {
     if (!result?.proposalId || lock.current) return;
     lock.current = true;
-    setBusy(true);
+    setPendingAction("apply");
     setError("");
     try {
       const todo = result.kind === "todo_proposal";
@@ -199,7 +204,7 @@ export function FloatingChat({
       setError(errorMessage(error));
     } finally {
       lock.current = false;
-      setBusy(false);
+      setPendingAction(null);
     }
   }
   function submit() {
@@ -241,10 +246,19 @@ export function FloatingChat({
     `${Math.floor(start / 60)
       .toString()
       .padStart(2, "0")}:${(start % 60).toString().padStart(2, "0")}`;
+  const durationLabel = (minutes: number) => {
+    if (minutes <= 60) return t("{minutes} min", { minutes });
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    return remainder
+      ? t("{hours} hr {minutes} min", { hours, minutes: remainder })
+      : t("{hours} hr", { hours });
+  };
+  const needsSignIn = !auth.connection?.connected;
   return (
     <section
       ref={root}
-      className={`floating-chat ${active ? "active" : ""}`}
+      className={`floating-chat${active ? " active" : ""}${needsSignIn && !messages.length ? " sign-in-only" : ""}`}
       aria-label={t("appa chat")}
     >
       {started && (
@@ -264,7 +278,11 @@ export function FloatingChat({
             aria-label={t("Conversation")}
             aria-relevant="additions text"
           >
-            {!auth.connection?.connected && <ChatgptSignIn auth={auth} />}
+            {needsSignIn && (
+              <div className="floating-chat-sign-in">
+                <ChatgptSignIn auth={auth} variant="primary" />
+              </div>
+            )}
             {!messages.length && auth.connection?.connected && (
               <p className="small muted">
                 {t(
@@ -529,14 +547,19 @@ export function FloatingChat({
           submit();
         }}
       >
-        <img
-          className="composer-brand"
-          src={appaMark}
-          width={20}
-          height={20}
-          alt=""
-          draggable={false}
-        />
+        <picture className="composer-brand">
+          <source
+            media="(prefers-reduced-motion: no-preference)"
+            srcSet={appaDefaultMotion}
+          />
+          <img
+            src={appaCharacter}
+            width={24}
+            height={24}
+            alt=""
+            draggable={false}
+          />
+        </picture>
         <InlineEventInput
           ref={inputRef}
           value={input}
@@ -564,23 +587,31 @@ export function FloatingChat({
           }}
           onSubmit={submit}
         />
+        <span className="sr-only" role="status">
+          {sending ? t("Waiting for appa’s reply…") : ""}
+        </span>
         <IconButton
           showTooltip={true}
           type="submit"
+          aria-busy={sending || undefined}
           aria-expanded={inputEvent.candidate ? undefined : active}
           aria-controls={
             started && !inputEvent.candidate ? conversationId : undefined
           }
-          aria-label={t(
-            inputEvent.candidate
-              ? events.length > 1
-                ? "Add {count} events"
-                : "Add event"
-              : auth.connection?.connected
-                ? "Send message"
-                : "Sign in to ChatGPT first",
-            { count: events.length },
-          )}
+          aria-label={
+            sending
+              ? t("Waiting for appa’s reply…")
+              : t(
+                  inputEvent.candidate
+                    ? events.length > 1
+                      ? "Add {count} events"
+                      : "Add event"
+                    : auth.connection?.connected
+                      ? "Send message"
+                      : "Sign in to ChatGPT first",
+                  { count: events.length },
+                )
+          }
           disabled={
             busy ||
             (!inputEvent.candidate &&
@@ -588,7 +619,21 @@ export function FloatingChat({
               (!input.trim() || !auth.connection.models.length))
           }
         >
-          <ArrowUp size={19} weight="bold" />
+          {sending ? (
+            <svg
+              className="composer-send-loader"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            >
+              <circle cx="2.5" cy="9" r="1" opacity=".4" />
+              <circle cx="4.5" cy="4.5" r="1.15" opacity=".55" />
+              <circle cx="8.5" cy="2.5" r="1.3" opacity=".7" />
+              <circle cx="12.7" cy="4" r="1.45" opacity=".85" />
+              <circle cx="14" cy="8.2" r="1.55" />
+            </svg>
+          ) : (
+            <ArrowUp size={19} weight="bold" />
+          )}
         </IconButton>
       </form>
       {composerError ? (
@@ -605,7 +650,7 @@ export function FloatingChat({
             {events.length > 1
               ? t("Enter to add {count} events", { count: events.length })
               : event
-                ? `${t("Enter to add event")} · ${event.allDay ? t("All day") : t("{minutes} min", { minutes: event.minutes })}`
+                ? `${t("Enter to add event")} · ${event.allDay ? t("All day") : durationLabel(event.minutes)}`
                 : t(inputEvent.issue ?? "Add a date and time for this event.")}
           </p>
         )

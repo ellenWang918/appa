@@ -5,6 +5,38 @@ import { parseEventInput } from "../dist/runtime/src/eventComposer.js";
 const today = "2026-10-28";
 const parse = (text, date = today) => parseEventInput(text, date);
 
+test("Daily phrases keep a repeat chip and use today when no date is given", () => {
+  for (const [text, phrase, date, start] of [
+    ["Stretch every day at 09:00", "every day", today, 540],
+    ["Stretch every morning at 6", "every morning", today, 360],
+    ["Stretch every morning 9:00", "every morning", today, 540],
+    ["Stretch every evening at 6", "every evening", today, 1080],
+    ["Stretch tomorrow at 9am every day", "every day", "2026-10-29", 540],
+  ]) {
+    const result = parse(text);
+    assert.equal(result.issue, null, text);
+    assert.deepEqual(result.event, {
+      title: "Stretch", date, start, minutes: 30, allDay: false, repeat: "daily",
+    });
+    const chip = result.tokens.find(({ kind }) => kind === "repeat");
+    assert.equal(text.slice(chip.start, chip.end), phrase);
+  }
+
+  const incomplete = parse("Stretch every morning");
+  assert.equal(incomplete.event, null);
+  assert.match(incomplete.issue, /^Add a time/);
+  assert.deepEqual(incomplete.tokens.map(({ kind }) => kind), ["repeat"]);
+
+  const batch = parse("Stretch every morning at 6 and Walk every evening at 7");
+  assert.equal(batch.issue, null);
+  assert.deepEqual(batch.events.map(({ title, date, start, repeat }) => [
+    title, date, start, repeat,
+  ]), [
+    ["Stretch", today, 360, "daily"],
+    ["Walk", today, 1140, "daily"],
+  ]);
+});
+
 test("A date list shares the title and time range across separate events", () => {
   const date = "2026-11-15";
   const text = "part time work tomorrow and Tuesday from 11:00 to 16:00";

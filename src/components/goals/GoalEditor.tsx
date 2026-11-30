@@ -1,4 +1,4 @@
-import { Field, InputField } from "../ui/Fields";
+import { InputField } from "../ui/Fields";
 import { ColorPicker } from "../ui/ColorPicker";
 import { DestructiveAction } from "../ui/DestructiveAction";
 import { goalDeletionImpact } from "../../actionPatterns";
@@ -6,17 +6,24 @@ import { useActionGuard, useUnsavedChanges } from "../workspace/ActionGuard";
 import { useId, useState } from "react";
 import { Plus, Trash } from "@phosphor-icons/react";
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
-import type { CalendarState, Goal, GoalEdit, Task } from "../../types";
+import type { CalendarState, Goal, GoalEdit } from "../../types";
 import * as cal from "../../calendar";
 import { errorMessage } from "../../errors";
+import { moveStep, ReorderableSteps } from "./ReorderableSteps";
+import { GoalRepeatField } from "./GoalRepeatField";
 
 function initialEdit(goal: Goal, state: CalendarState): GoalEdit {
-  const pending = state.tasks.filter(
-    (task) => task.goalId === goal.id && task.status === "pending",
-  );
-  const ordered: Task[] = [];
+  const pending = [
+    ...state.tasks.filter(
+      (task) => task.goalId === goal.id && task.status === "pending",
+    ),
+    ...(state.unscheduledGoalTasks ?? []).filter(
+      (task) => task.goalId === goal.id,
+    ),
+  ];
+  const ordered: typeof pending = [];
   const seen = new Set<string>();
-  function add(task: Task) {
+  function add(task: (typeof pending)[number]) {
     if (seen.has(task.id)) return;
     seen.add(task.id);
     for (const key of task.dependsOn) {
@@ -25,7 +32,7 @@ function initialEdit(goal: Goal, state: CalendarState): GoalEdit {
     }
     ordered.push(task);
   }
-  pending.forEach(add);
+  cal.goalStepsInOrder(goal, pending).forEach(add);
   return {
     color: goal.color,
     name: goal.name,
@@ -85,6 +92,20 @@ export function GoalEditor({
       ),
     });
   }
+  function save() {
+    const available = new Set(completed.map(({ id }) => id));
+    onSave({
+      ...draft,
+      steps: draft.steps.map((step) => {
+        const dependsOn =
+          draft.kind === "recurring"
+            ? []
+            : step.dependsOn.filter((id) => available.has(id));
+        available.add(step.id);
+        return { ...step, dependsOn };
+      }),
+    });
+  }
   return (
     <form
       className="goal-editor"
@@ -92,7 +113,7 @@ export function GoalEditor({
       onSubmit={(event) => {
         event.preventDefault();
         try {
-          onSave(draft);
+          save();
         } catch (caught) {
           setError(errorMessage(caught));
         }
@@ -102,49 +123,14 @@ export function GoalEditor({
         value={draft.color ?? "indigo"}
         onChange={(color) => update({ ...draft, color })}
       />
-      <div className="two-fields">
-        <InputField
-          label={t("Goal name")}
-          autoFocus
-          required
-          maxLength={120}
-          value={draft.name}
-          onChange={(event) => update({ ...draft, name: event.target.value })}
-        />
-        <Field label={t("Goal type")}>
-          <select
-            value={draft.kind}
-            onChange={(event) => {
-              const recurring = event.target.value === "recurring";
-              update({
-                ...draft,
-                kind: recurring ? "recurring" : "project",
-                perWeek: recurring ? (draft.perWeek ?? 3) : null,
-                steps: draft.steps.map((step) => ({
-                  ...step,
-                  dependsOn: recurring ? [] : step.dependsOn,
-                })),
-              });
-            }}
-          >
-            <option value="project">{t("Project")}</option>
-            <option value="recurring">{t("Recurring activity")}</option>
-          </select>
-        </Field>
-      </div>
-      {draft.kind === "recurring" && (
-        <InputField
-          label={t("Sessions per week")}
-          type="number"
-          min={1}
-          max={7}
-          required
-          value={draft.perWeek ?? ""}
-          onChange={(event) =>
-            update({ ...draft, perWeek: Number(event.target.value) })
-          }
-        />
-      )}
+      <InputField
+        label={t("Goal name")}
+        autoFocus
+        required
+        maxLength={120}
+        value={draft.name}
+        onChange={(event) => update({ ...draft, name: event.target.value })}
+      />
       <p className="small muted">
         {draft.kind === "recurring"
           ? t(
@@ -155,19 +141,23 @@ export function GoalEditor({
                 "Turning off recurrence replaces upcoming repeats with the project steps listed below. Completed work stays in your history.",
               )
             : t(
-                "Edit pending steps, durations and prerequisites. Changed steps follow your goal settings; completed work stays unchanged.",
+                "Edit or reorder pending steps. Completed steps stay in your history.",
               )}
       </p>
-      <div className="goal-edit-steps">
-        {draft.steps.map((step, index) => (
-          <section
-            key={step.id}
-            className="goal-edit-step"
-            aria-label={t("Step {v0}", { v0: index + 1 })}
-          >
+      <ReorderableSteps
+        steps={draft.steps}
+        stepKey={(step) => step.id}
+        listClassName="goal-edit-steps"
+        rowClassName="goal-edit-step"
+        onMove={(from, to) =>
+          update({ ...draft, steps: moveStep(draft.steps, from, to) })
+        }
+      >
+        {(step, index) => (
+          <>
             <div className="goal-edit-step-fields">
               <InputField
-                label={t("Step {v0} title", { v0: index + 1 })}
+                label={t("Step title")}
                 required
                 maxLength={180}
                 value={step.title}
@@ -188,44 +178,6 @@ export function GoalEditor({
                 }
               />
             </div>
-            {draft.kind === "project" &&
-              (index > 0 || completed.length > 0) && (
-                <details className="goal-edit-dependencies">
-                  <summary>
-                    {t("After")}
-                    {t(": ")}
-                    {step.dependsOn.length
-                      ? [...completed, ...draft.steps]
-                          .filter((item) => step.dependsOn.includes(item.id))
-                          .map((item) => item.title)
-                          .join(", ")
-                      : t("No prerequisite")}
-                  </summary>
-                  {[...completed, ...draft.steps.slice(0, index)].map(
-                    (item) => (
-                      <label key={item.id} className="settings-checkbox">
-                        <input
-                          type="checkbox"
-                          checked={step.dependsOn.includes(item.id)}
-                          onChange={(event) =>
-                            editStep(step.id, {
-                              dependsOn: event.target.checked
-                                ? [...step.dependsOn, item.id]
-                                : step.dependsOn.filter(
-                                    (key) => key !== item.id,
-                                  ),
-                            })
-                          }
-                        />
-                        {item.title}
-                        {completed.some((task) => task.id === item.id)
-                          ? t(" (completed)")
-                          : ""}
-                      </label>
-                    ),
-                  )}
-                </details>
-              )}
             <button
               type="button"
               className="text-button danger-action"
@@ -250,9 +202,9 @@ export function GoalEditor({
               <Trash size={15} aria-hidden="true" />
               {t("Delete step")}
             </button>
-          </section>
-        ))}
-      </div>
+          </>
+        )}
+      </ReorderableSteps>
       {removed && (
         <div className="draft-removal-notice" role="status">
           <span>{t("Step deleted.")}</span>
@@ -282,6 +234,16 @@ export function GoalEditor({
         <Plus size={16} aria-hidden="true" />
         {t("Create step")}
       </button>
+      <GoalRepeatField
+        perWeek={draft.perWeek}
+        onChange={(perWeek) =>
+          update({
+            ...draft,
+            kind: perWeek === null ? "project" : "recurring",
+            perWeek,
+          })
+        }
+      />
       {completed.length > 0 && (
         <details className="goal-completed-history">
           <summary>

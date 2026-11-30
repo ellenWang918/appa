@@ -199,6 +199,61 @@ test("Incremental projections retain search correctness across drafts, renames, 
   assert.equal(f.store.load("main").state.tasks.length, 0);
   assert.equal(f.store.load("main").state.draft.intention, "Draft only");
 });
+test("Unscheduled goal steps persist without entering the calendar index until booked", async (t) => {
+  const f = await fixture(t);
+  const state = c.blank(today);
+  state.settings = {
+    ...state.settings,
+    useAvailableTime: true,
+    start: 1080,
+    end: 1260,
+  };
+  const saved = c.approvePlan(
+    state,
+    {
+      goalName: "Create a portfolio",
+      kind: "project",
+      perWeek: null,
+      clarification: null,
+      tasks: [
+        { title: "Pick a project", minutes: 15, dependsOn: [] },
+        { title: "Write the outline", minutes: 20, dependsOn: [0] },
+      ],
+    },
+    { today, minute: 0, projectStart: { date: today, start: 1080 } },
+  );
+  const [first] = saved.tasks;
+  const [outline] = saved.unscheduledGoalTasks;
+  const initial = f.store.bootstrap("main", saved);
+  f.reopen();
+  const reloaded = f.store.load("main").state;
+  assert.deepEqual(reloaded.unscheduledGoalTasks, [outline]);
+  assert.deepEqual(
+    f.store.matchingTasks("main", [], today, today).map((task) => task.id),
+    [first.id],
+  );
+  const scheduled = c.scheduleGoalTask(
+    reloaded,
+    outline.id,
+    { date: today, start: 1095 },
+    today,
+    0,
+  );
+  const result = f.store.save("main", scheduled, initial.storageVersion);
+  assert.deepEqual(
+    f.store
+      .matchingTasks("main", ["outline"], today, today)
+      .map((task) => task.id),
+    [outline.id],
+  );
+  f.store.save("main", c.undoChange(scheduled), result.storageVersion);
+  assert.deepEqual(
+    f.store.matchingTasks("main", ["outline"], today, today),
+    [],
+  );
+  assert.deepEqual(f.store.load("main").state.unscheduledGoalTasks, [outline]);
+});
+
 const query = (patch = {}) => ({
   terms: [],
   from: c.addDays(today, -30),

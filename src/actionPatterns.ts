@@ -26,13 +26,14 @@ export function createDraftProtection(onBlocked: (action: () => void) => void) {
 export function goalDeletionImpact(state: CalendarState, goalId: string) {
   const tasks = state.tasks.filter((task) => task.goalId === goalId);
   const completed = tasks.filter((task) => task.status === "done").length;
+  const count = tasks.length + (state.unscheduledGoalTasks?.filter((task) => task.goalId === goalId).length ?? 0);
   return {
-    count: tasks.length,
+    count,
     completed,
     impact:
-      tasks.length >= 30 || completed >= 10
+      count >= 30 || completed >= 10
         ? ("high" as const)
-        : tasks.length
+        : count
           ? ("moderate" as const)
           : ("low" as const),
   };
@@ -40,7 +41,7 @@ export function goalDeletionImpact(state: CalendarState, goalId: string) {
 
 export function calendarReplacementIsHighImpact(state: CalendarState) {
   return (
-    state.tasks.length + (state.todos?.length ?? 0) >= 30 ||
+    state.tasks.length + (state.unscheduledGoalTasks?.length ?? 0) + (state.todos?.length ?? 0) >= 30 ||
     state.todos?.some((todo) => todo.done) ||
     state.tasks.some((task) => task.status === "done") ||
     (!state.sample &&

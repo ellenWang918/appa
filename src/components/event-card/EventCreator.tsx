@@ -41,6 +41,8 @@ export function EventCreator({
   onSaveTodo: (title: string) => void;
 }) {
   const t = useInterfaceText();
+  const schedulingTask = !!draft.todoId;
+  const defaultTitle = schedulingTask ? t("New task") : t("New event");
   const guard = useActionGuard();
   const errorId = useId();
   const headingId = useId();
@@ -127,11 +129,11 @@ export function EventCreator({
       style={position}
     >
       <header className="event-card-header">
-        <h2 id={headingId}>{t("Create event")}</h2>
+        <h2 id={headingId}>{schedulingTask ? t("Schedule task") : t("Create event")}</h2>
         <IconButton
           showTooltip={false}
           className="task-card-close"
-          aria-label={t("Close event creation")}
+          aria-label={schedulingTask ? t("Close task scheduling") : t("Close event creation")}
           onClick={() => onClose(true)}
         >
           <X size={16} />
@@ -149,7 +151,7 @@ export function EventCreator({
               return;
             }
             onSave({
-              title: String(values.get("title")).trim() || t("New event"),
+              title: String(values.get("title")).trim() || defaultTitle,
               calendarId: draft.calendarId,
               date: String(values.get("date")),
               ...timeRange(startTime, endTime, !!draft.allDay),
@@ -164,12 +166,12 @@ export function EventCreator({
       >
         <EventCardTitle>
           <InputField
-            label={t("Event name")}
+            label={schedulingTask ? t("Task name") : t("Event name")}
             labelClassName="task-card-title-field"
             hideLabel
             ref={nameRef}
             name="title"
-            placeholder={t("New event")}
+            placeholder={defaultTitle}
             value={draft.title}
             onChange={(event) => onDraftChange({ title: event.target.value })}
             maxLength={180}
@@ -265,7 +267,7 @@ export function EventCreator({
           error={error}
           errorId={errorId}
           submitLabel={
-            draft.unscheduled ? t("Add to To do list") : t("Save event")
+            schedulingTask ? t("Schedule task") : draft.unscheduled ? t("Add to To do list") : t("Save event")
           }
           onCancel={() => onClose(true)}
         />

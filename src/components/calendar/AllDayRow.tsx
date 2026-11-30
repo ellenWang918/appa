@@ -3,23 +3,27 @@ import type {
   EventDraft,
   HolidayLookup,
   Slot,
+  Task,
   Todo,
 } from "../../types";
 import { useState } from "react";
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
 import * as cal from "../../calendar";
-import { holidayLabel } from "../../holidayDates";
 import { EventReservation } from "./EventReservation";
+import { HolidayLabel } from "./HolidayLabel";
 import type { createCalendarQueries } from "../../calendarQueries";
+import { CalendarTaskCompletionCheckbox } from "../ui/TaskCompletionCheckbox";
 
 export function AllDayRow({
   queries,
   dates,
   state,
+  today,
   holidays,
   selectedTask,
   draft,
   onSlot,
+  onToggleTaskCompletion,
   onCreate,
   onDraftAnchor,
   draggedTodo,
@@ -28,10 +32,12 @@ export function AllDayRow({
   queries: ReturnType<typeof createCalendarQueries>;
   dates: string[];
   state: CalendarState;
+  today: string;
   holidays: HolidayLookup;
   selectedTask: string | null;
   draft: EventDraft | null;
   onSlot: (slot: Slot, anchor: HTMLElement) => void;
+  onToggleTaskCompletion: (task: Task) => void;
   onCreate: (
     date: string,
     start: number,
@@ -104,26 +110,41 @@ export function AllDayRow({
             }
           />
           {holidays(date).map((holiday) => (
-            <p
-              className="all-day-holiday"
+            <HolidayLabel
               key={`${holiday.name}/${holiday.startMinute}`}
-              title={holidayLabel(holiday)}
-            >
-              {holidayLabel(holiday)}
-            </p>
+              holiday={holiday}
+              allDay
+            />
           ))}
           {queries.slotsFor(date, null, true).map((slot) => {
             const task = slot.tasks[0];
+            const checkable = cal.isCalendarTask(task);
+            const color = cal.slotGoalColor(state, slot);
             return (
-              <button
+              <div
                 key={slot.id}
-                data-goal-color={cal.slotGoalColor(state, slot)}
-                className={`all-day-event ${slot.done ? "done" : ""} ${task.id === selectedTask ? "selected" : ""}`}
-                aria-label={t("{title}, all day", { title: task.title })}
-                onClick={(event) => onSlot(slot, event.currentTarget)}
+                className={checkable ? "all-day-checkable" : "all-day-entry"}
+                data-goal-color={checkable ? color : undefined}
               >
-                {task.title}
-              </button>
+                <button
+                  data-goal-color={color}
+                  data-entry-type={checkable ? "task" : "event"}
+                  className={`all-day-event ${slot.done ? "done" : ""} ${task.id === selectedTask ? "selected" : ""}`}
+                  aria-label={t("{title}, all day", { title: task.title })}
+                  onClick={(event) => onSlot(slot, event.currentTarget)}
+                >
+                  {task.title}
+                </button>
+                {checkable && (
+                  <CalendarTaskCompletionCheckbox
+                    state={state}
+                    task={task}
+                    today={today}
+                    slot={slot}
+                    onToggle={onToggleTaskCompletion}
+                  />
+                )}
+              </div>
             );
           })}
           {draft?.reservationAllDay &&

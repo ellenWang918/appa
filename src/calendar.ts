@@ -1,11 +1,15 @@
 import type {
   CalendarState,
+  EventDeletionScope,
   EventRepeat,
   EventSeries,
+  Goal,
   GoalColor,
   GoalEdit,
+  GoalTaskTime,
   Plan,
   PlannerDraft,
+  RecoveryChange,
   ScheduleOptions,
   Settings,
   Slot,
@@ -14,6 +18,7 @@ import type {
   CalendarMove,
   Todo,
   TodoMutation,
+  UnscheduledGoalTask,
   PersonalCalendar,
   SavedCalendar,
 } from "./types.js";
@@ -370,8 +375,12 @@ export const isBlocked = (state: CalendarState, task: Task) =>
   task.dependsOn.some(
     (taskId) => state.tasks.find((t) => t.id === taskId)?.status !== "done",
   );
-export const goalFor = (state: CalendarState, task: Task) =>
+export const goalFor = (state: CalendarState, task: Pick<Task, "goalId">) =>
   state.goals.find((g) => g.id === task.goalId);
+export function isCalendarTask(task: Task) {
+  return task.goalId !== null || task.scheduledTodo === true;
+}
+
 export function slotGoalColor(state: CalendarState, slot: Slot) {
   if (slot.tasks[0]?.goalId === null)
     return calendarForEvent(state, slot.tasks[0])?.color;
@@ -386,7 +395,7 @@ function fits(
   date: string,
   start: number,
   minutes: number,
-  ignoreId: string,
+  ignoreId: string | null = null,
 ) {
   const slots = slotsFor(state, date, ignoreId);
   const hours = availableHours(state.settings);
@@ -398,6 +407,187 @@ function fits(
     )
   );
 }
+export function prerequisiteEnd(
+  state: CalendarState,
+  task: Pick<Task, "goalId" | "dependsOn">,
+): GoalTaskTime | null | undefined {
+  let latest: GoalTaskTime | null = null;
+  for (const key of task.dependsOn) {
+    const before = state.tasks.find((candidate) => candidate.id === key);
+    if (before?.status === "done") continue;
+    if (before?.status !== "pending") return undefined;
+    const end = goalFor(state, task)?.scheduleStepsIndividually
+      ? { date: before.date, start: before.start + before.minutes }
+      : { date: addDays(before.date, 1), start: 0 };
+    if (
+      !latest ||
+      end.date > latest.date ||
+      (end.date === latest.date && end.start > latest.start)
+    )
+      latest = end;
+  }
+  return latest;
+}
+
+export function followsPrerequisites(
+  state: CalendarState,
+  task: Pick<Task, "goalId" | "dependsOn">,
+  time: GoalTaskTime,
+) {
+  const end = prerequisiteEnd(state, task);
+  return (
+    end === null ||
+    (end !== undefined &&
+      (time.date > end.date ||
+        (time.date === end.date && time.start >= end.start)))
+  );
+}
+
+export function suggestGoalTaskTime(
+  state: CalendarState,
+  minutes: number,
+  today: string,
+  minute: number,
+): GoalTaskTime | undefined {
+  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 60) return;
+  const hours = availableHours(state.settings);
+  const queries = createCalendarQueries(state);
+  for (let offset = 0; offset < 7; offset++) {
+    const date = addDays(today, offset);
+    const slots = queries.slotsFor(date);
+    let start = Math.max(
+      hours.start,
+      offset === 0 ? Math.ceil(minute / 5) * 5 : 0,
+    );
+    for (const slot of slots) {
+      if (start + minutes <= slot.start) break;
+      if (start < slot.start + slot.duration)
+        start = Math.ceil((slot.start + slot.duration) / 5) * 5;
+    }
+    if (start + minutes <= hours.end) return { date, start };
+  }
+}
+
+export function validateGoalTaskPlacement(
+  state: CalendarState,
+  taskId: string,
+  time: GoalTaskTime,
+  today: string,
+  minute: number,
+) {
+  const task = state.unscheduledGoalTasks?.find((item) => item.id === taskId);
+  if (!task || goalFor(state, task)?.status !== "active")
+    throw new Error("This goal step is no longer available to schedule.");
+  if (
+    !validDate(time.date) ||
+    !Number.isInteger(time.start) ||
+    time.date < today ||
+    (time.date === today && time.start < minute)
+  )
+    throw new Error("Choose a time that hasn’t passed.");
+  if (!followsPrerequisites(state, task, time))
+    throw new Error("Schedule this task after its unfinished prerequisites.");
+  const hours = availableHours(state.settings);
+  if (time.start < hours.start || time.start + task.minutes > hours.end)
+    throw new Error("Choose a time within your available hours.");
+  if (!fits(state, time.date, time.start, task.minutes))
+    throw new Error(
+      "This time overlaps another task or event. Choose a free time.",
+    );
+  return task;
+}
+
+function bookGoalTask(
+  state: CalendarState,
+  taskId: string,
+  time: GoalTaskTime,
+  today: string,
+  minute: number,
+) {
+  const { suggestion: _suggestion, ...task } = validateGoalTaskPlacement(
+    state,
+    taskId,
+    time,
+    today,
+    minute,
+  );
+  state.unscheduledGoalTasks = state.unscheduledGoalTasks?.filter(
+    (item) => item.id !== taskId,
+  );
+  state.tasks.push({
+    ...task,
+    date: time.date,
+    start: time.start,
+    status: "pending",
+    slotId: id(),
+  });
+  const goal = goalFor(state, task);
+  if (goal?.visible === false) goal.visible = true;
+}
+
+export function scheduleGoalTask(
+  state: CalendarState,
+  taskId: string,
+  time: GoalTaskTime,
+  today = localDate(state.settings.timezone),
+  minute = localMinute(state.settings.timezone),
+) {
+  const next = copy(state);
+  bookGoalTask(next, taskId, time, today, minute);
+  return commit(state, next, "Goal step scheduled");
+}
+
+export function goalTaskSuggestion(
+  state: CalendarState,
+  task: UnscheduledGoalTask,
+  today: string,
+  minute: number,
+) {
+  const time = task.suggestion;
+  if (
+    !time ||
+    task.dependsOn.some(
+      (key) =>
+        state.tasks.find((candidate) => candidate.id === key)?.status !==
+        "done",
+    )
+  )
+    return;
+  try {
+    validateGoalTaskPlacement(state, task.id, time, today, minute);
+    return time;
+  } catch {
+    return undefined;
+  }
+}
+
+function suggestNextGoalTask(
+  state: CalendarState,
+  goalId: string,
+  today: string,
+  minute: number,
+) {
+  const steps = state.unscheduledGoalTasks?.filter(
+    (task) => task.goalId === goalId,
+  );
+  if (!steps?.length) return;
+  const ready = steps.find((task) =>
+    task.dependsOn.every((key) =>
+      state.tasks.some(
+        (candidate) => candidate.id === key && candidate.status === "done",
+      ),
+    ),
+  );
+  const current = steps.find((task) =>
+    goalTaskSuggestion(state, task, today, minute),
+  );
+  if (current === ready && current) return;
+  for (const task of steps) delete task.suggestion;
+  if (!ready) return;
+  const time = suggestGoalTaskTime(state, ready.minutes, today, minute);
+  if (time) ready.suggestion = time;
+}
+
 function place(
   state: CalendarState,
   task: Task,
@@ -512,12 +702,13 @@ function moveDependents(state: CalendarState) {
     for (const task of state.tasks.filter(
       (t) => t.status === "pending" && goalFor(state, t)?.status === "active",
     )) {
-      const latest = task.dependsOn
-        .map((dependency) => state.tasks.find((t) => t.id === dependency))
-        .filter((t): t is Task => !!t && t.status !== "done")
-        .sort((a, b) => b.date.localeCompare(a.date))[0];
-      if (latest && task.date <= latest.date) {
-        place(state, task, addDays(latest.date, 1));
+      const end = prerequisiteEnd(state, task);
+      if (
+        end &&
+        (task.date < end.date ||
+          (task.date === end.date && task.start < end.start))
+      ) {
+        place(state, task, end.date, { earliest: end.start });
         changed = true;
       }
     }
@@ -596,14 +787,14 @@ export function applyCalendarMoves(
     task.start = move.toStart;
     task.slotId = id();
   }
-  for (const task of next.tasks.filter((item) => item.status === "pending"))
-    for (const dependency of task.dependsOn) {
-      const before = next.tasks.find((item) => item.id === dependency);
-      if (before?.status === "pending" && before.date >= task.date)
-        throw new Error(
-          "Keep unfinished prerequisites on earlier dates than their dependent steps. Include the dependent steps or choose another date range.",
-        );
-    }
+  for (const task of next.tasks.filter((item) =>
+    item.status === "pending" && goalFor(next, item)?.status === "active",
+  )) {
+    if (!followsPrerequisites(next, task, task))
+      throw new Error(
+        "Schedule dependent steps after their unfinished prerequisites. Include the dependent steps or choose another time.",
+      );
+  }
   validateBackup(next, today);
   return commit(state, next, "Calendar replanned");
 }
@@ -667,7 +858,9 @@ function applyTaskEdit(
     const repeat = edit.repeat ?? series?.repeat ?? "none";
     if (repeat !== (series?.repeat ?? "none")) {
       if (series)
-        stopSeriesFrom(next, series, task.eventOccurrenceDate!, task.id);
+        stopSeriesFrom(next, series, task.eventOccurrenceDate!, {
+          keepId: task.id,
+        });
     }
     validateEvent(next, edit, task.id);
     if (repeat !== (series?.repeat ?? "none") && repeat !== "none")
@@ -698,29 +891,27 @@ function applyTaskEdit(
   )
     throw new Error("Choose a time within your available hours.");
   const moved = task.date !== edit.date || task.start !== edit.start;
-  if (moved) {
-    if (
-      task.dependsOn.some((key) => {
-        const prerequisite = next.tasks.find((item) => item.id === key);
-        return (
-          prerequisite &&
-          prerequisite.status !== "done" &&
-          prerequisite.date >= edit.date
-        );
-      })
-    )
+  if (moved || task.minutes !== edit.minutes) {
+    if (!followsPrerequisites(next, task, edit))
       throw new Error("Schedule this task after its unfinished prerequisites.");
+    const edited = { ...task, ...edit };
+    const staged = {
+      ...next,
+      tasks: next.tasks.map((item) => (item.id === task.id ? edited : item)),
+    };
     if (
       next.tasks.some(
         (item) =>
           item.status === "pending" &&
           item.dependsOn.includes(task.id) &&
-          item.date <= edit.date,
+          !followsPrerequisites(staged, item, item),
       )
     )
       throw new Error(
         "Move the later steps first, then schedule this task before them.",
       );
+  }
+  if (moved) {
     const choiceKey = `${task.date}/${task.slotId}`;
     if (next.choices[choiceKey] === task.id) delete next.choices[choiceKey];
     task.slotId = id();
@@ -820,6 +1011,7 @@ function attachEventSeries(
     start: details.start,
     minutes: details.minutes,
     ...(details.allDay ? { allDay: true } : {}),
+    ...(task.scheduledTodo ? { scheduledTodo: true } : {}),
     excludedDates: [],
   };
   (state.eventSeries ??= []).push(series);
@@ -831,7 +1023,7 @@ function stopSeriesFrom(
   state: CalendarState,
   series: EventSeries,
   date: string,
-  keepId: string,
+  retainHistory?: { keepId: string },
 ) {
   if (date <= series.anchor) {
     state.eventSeries = state.eventSeries?.filter(
@@ -846,7 +1038,10 @@ function stopSeriesFrom(
   state.tasks = state.tasks.filter((task) => {
     if (task.eventSeriesId !== series.id || task.eventOccurrenceDate! < date)
       return true;
-    if (task.id === keepId || task.status === "done") {
+    if (
+      retainHistory &&
+      (task.id === retainHistory.keepId || task.status === "done")
+    ) {
       delete task.eventSeriesId;
       delete task.eventOccurrenceDate;
       return true;
@@ -920,6 +1115,7 @@ function validateEventSeries(input: unknown): EventSeries[] | undefined {
       !Number.isInteger(value.minutes) ||
       value.minutes < 5 ||
       value.start + value.minutes > 1440 ||
+      (value.scheduledTodo !== undefined && value.scheduledTodo !== true) ||
       (value.allDay !== undefined && typeof value.allDay !== "boolean") ||
       (value.allDay && (value.start !== 0 || value.minutes !== 1440)) ||
       !Array.isArray(value.excludedDates) ||
@@ -941,6 +1137,7 @@ function validateEventSeries(input: unknown): EventSeries[] | undefined {
       excludedDates: [...new Set(value.excludedDates)],
       ...(value.until ? { until: value.until } : {}),
       ...(value.allDay ? { allDay: true } : {}),
+      ...(value.scheduledTodo ? { scheduledTodo: value.scheduledTodo } : {}),
     };
   });
   if (new Set(series.map((item) => item.id)).size !== series.length)
@@ -969,7 +1166,7 @@ export function createEvents(
   return commit(state, next, events.length === 1 ? "Event created" : "Events created");
 }
 
-function appendEvent(next: CalendarState, event: TaskEdit) {
+function appendEvent(next: CalendarState, event: TaskEdit, todoId?: string) {
   if (typeof event.title === "string" && !event.title.trim())
     event = { ...event, title: "New event" };
   const newCalendarColour = validateNewEvent(next, event);
@@ -982,8 +1179,9 @@ function appendEvent(next: CalendarState, event: TaskEdit) {
     };
   const task: Task = {
     ...eventDetails(event),
-    id: id(),
+    id: todoId ?? id(),
     goalId: null,
+    ...(todoId ? { scheduledTodo: true } : {}),
     ...(calendarId !== PERSONAL_CALENDAR_ID ? { calendarId } : {}),
     slotId: id(),
     dependsOn: [],
@@ -992,6 +1190,7 @@ function appendEvent(next: CalendarState, event: TaskEdit) {
   next.tasks.push(task);
   if (event.repeat && event.repeat !== "none")
     attachEventSeries(next, task, event, event.repeat);
+  return task;
 }
 
 function validateNewEvent(state: CalendarState, event: TaskEdit) {
@@ -1003,15 +1202,29 @@ function validateNewEvent(state: CalendarState, event: TaskEdit) {
   return unusedGroupColour(state, "slate");
 }
 
-export function removeEvent(state: CalendarState, eventId: string) {
+export function removeEvent(
+  state: CalendarState,
+  eventId: string,
+  scope: EventDeletionScope = "occurrence",
+) {
   const event = taskFor(state, eventId);
   if (!event || event.goalId !== null)
     throw new Error("This event is no longer available.");
   const next = copy(state);
-  next.tasks = next.tasks.filter((task) => task.id !== eventId);
   const series = next.eventSeries?.find(
     (item) => item.id === event.eventSeriesId,
   );
+  if (scope === "following") {
+    if (!series || !event.eventOccurrenceDate)
+      throw new Error("This recurring event is no longer available.");
+    stopSeriesFrom(next, series, event.eventOccurrenceDate);
+    return commit(
+      state,
+      next,
+      event.scheduledTodo ? "Future occurrences deleted" : "Future events deleted",
+    );
+  }
+  next.tasks = next.tasks.filter((task) => task.id !== eventId);
   if (
     series &&
     event.eventOccurrenceDate &&
@@ -1019,8 +1232,21 @@ export function removeEvent(state: CalendarState, eventId: string) {
   )
     series.excludedDates.push(event.eventOccurrenceDate);
   delete next.choices[`${event.date}/${event.slotId}`];
-  return commit(state, next, "Event deleted");
+  return commit(state, next, event.scheduledTodo ? "Task deleted" : "Event deleted");
 }
+export function convertEventToScheduledTodo(
+  state: CalendarState,
+  eventId: string,
+) {
+  const next = copy(state);
+  const event = materializeTask(next, eventId);
+  if (!event || event.goalId !== null)
+    throw new Error("This event is no longer available.");
+  if (event.scheduledTodo) return state;
+  event.scheduledTodo = true;
+  return commit(state, next, "Changed to task");
+}
+
 export function unscheduleEvent(state: CalendarState, eventId: string) {
   const event = taskFor(state, eventId);
   if (!event || event.goalId !== null)
@@ -1048,6 +1274,18 @@ export function duplicateGoalStep(
   if (!task || goal?.status !== "active" || goal.recurrence)
     throw new Error("Only project steps can be duplicated.");
   const next = copy(state);
+  if (goal.scheduleStepsIndividually) {
+    const step = {
+      id: id(),
+      goalId: goal.id,
+      title: task.title,
+      minutes: task.minutes,
+      dependsOn: [...task.dependsOn],
+    };
+    const next = copy(state);
+    next.unscheduledGoalTasks = [...(next.unscheduledGoalTasks ?? []), step];
+    return commit(state, next, "Step duplicated");
+  }
   const duplicate: Task = { ...copy(task), id: id(), status: "pending" };
   const afterPrerequisites = task.dependsOn
     .map((key) => taskFor(state, key))
@@ -1078,8 +1316,12 @@ export function removeGoalStep(
   if (task.activityId) task.status = "skipped";
   else {
     next.tasks = next.tasks.filter((item) => item.id !== taskId);
-    for (const item of next.tasks)
+    const goal = goalFor(next, task);
+    if (goal?.stepOrder)
+      goal.stepOrder = goal.stepOrder.filter((key) => key !== taskId);
+    for (const item of [...next.tasks, ...(next.unscheduledGoalTasks ?? [])]) {
       item.dependsOn = item.dependsOn.filter((key) => key !== taskId);
+    }
   }
   const choice = `${task.date}/${task.slotId}`;
   if (next.choices[choice] === taskId) delete next.choices[choice];
@@ -1194,15 +1436,12 @@ export function scheduleTodo(
   allDay = false,
   details?: TaskEdit,
 ) {
-  const next = createEvent(
-    state,
-    todoEventDetails(state, todoId, date, start, allDay, details),
-    today,
-  );
-  next.tasks[next.tasks.length - 1].id = todoId;
+  const event = todoEventDetails(state, todoId, date, start, allDay, details);
+  const next = copy(state);
+  const task = appendEvent(next, event, todoId);
+  if (task.eventSeriesId) validateRepeatConflicts(next, today);
   next.todos = next.todos?.filter((item) => item.id !== todoId);
-  next.undo!.label = "To do scheduled";
-  return revealEventCalendar(next, next.tasks[next.tasks.length - 1]);
+  return revealEventCalendar(commit(state, next, "To do scheduled"), task);
 }
 export function selectChoice(
   state: CalendarState,
@@ -1235,6 +1474,7 @@ export function completeTask(
   state: CalendarState,
   taskId: string,
   today = localDate(state.settings.timezone),
+  minute = localMinute(state.settings.timezone),
 ) {
   const next = copy(state),
     task = materializeTask(next, taskId);
@@ -1259,6 +1499,8 @@ export function completeTask(
   for (const alternative of slot.tasks)
     if (alternative.id !== task.id && alternative.activityId)
       alternative.status = "skipped";
+  if (task.goalId && goalFor(next, task)?.scheduleStepsIndividually)
+    suggestNextGoalTask(next, task.goalId, today, minute);
   return commit(state, next, "Task completion");
 }
 export function reopenTask(state: CalendarState, taskId: string) {
@@ -1267,6 +1509,14 @@ export function reopenTask(state: CalendarState, taskId: string) {
   if (!task || task.status !== "done")
     throw new Error("Only completed tasks can be marked incomplete.");
   task.status = "pending";
+  if (goalFor(next, task)?.scheduleStepsIndividually) {
+    if (next.tasks.some((item) => item.status === "pending" &&
+        item.dependsOn.includes(task.id) && !followsPrerequisites(next, item, item)))
+      throw new Error("Move the later steps before reopening this prerequisite.");
+    for (const item of next.unscheduledGoalTasks ?? []) {
+      if (item.dependsOn.includes(task.id)) delete item.suggestion;
+    }
+  }
   return commit(state, next, "Task reopened");
 }
 export function catchUp(
@@ -1277,7 +1527,7 @@ export function catchUp(
 ) {
   if (!force && state.lastRecoveryDay === today) return state;
   const next = copy(state),
-    beforeDates = new Map(state.tasks.map((t) => [t.id, t.date]));
+    beforeTasks = new Map(state.tasks.map((task) => [task.id, task]));
   const overdue = next.tasks.filter(
     (t) =>
       t.status === "pending" &&
@@ -1309,24 +1559,29 @@ export function catchUp(
           : hours.start,
     });
   moveDependents(next);
-  const moved = next.tasks.filter(
-    (t) => t.date !== beforeDates.get(t.id),
-  ).length;
-  const changes = next.tasks
-    .filter(
-      (t) =>
-        t.date !== beforeDates.get(t.id) ||
-        (t.status === "consolidated" &&
-          state.tasks.find((old) => old.id === t.id)?.status !==
-            "consolidated"),
-    )
-    .map((t) => ({
-      id: t.id,
-      title: t.title,
-      from: beforeDates.get(t.id)!,
-      to: t.date,
-      status: t.status,
-    }));
+  let moved = 0;
+  const changes: RecoveryChange[] = [];
+  for (const task of next.tasks) {
+    const before = beforeTasks.get(task.id)!;
+    const movedSlot = task.date !== before.date || task.start !== before.start;
+    if (!movedSlot && task.status === before.status) continue;
+    if (movedSlot) moved++;
+    changes.push({
+      id: task.id,
+      title: task.title,
+      from: before.date,
+      fromStart: before.start,
+      to: task.date,
+      toStart: task.start,
+      minutes: task.minutes,
+      color:
+        task.goalId === null
+          ? calendarForEvent(state, task)?.color
+          : goalFor(state, task)?.color,
+      entryType: isCalendarTask(task) ? "task" : "event",
+      status: task.status,
+    });
+  }
   const choices = slotsFor(next, target).filter(
     (slot) => slot.tasks.length > 1 && !slot.done && !slot.chosen,
   ).length;
@@ -1408,6 +1663,8 @@ export function approvePlan(
   {
     later = false,
     today = localDate(state.settings.timezone),
+    minute = localMinute(state.settings.timezone),
+    projectStart,
   }: ScheduleOptions = {},
 ) {
   const plan = validatePlan(raw);
@@ -1433,6 +1690,27 @@ export function approvePlan(
           : null,
     };
   next.goals.push(goal);
+  if (plan.kind === "project" && projectStart !== undefined) {
+    goal.scheduleStepsIndividually = true;
+    const taskIds = plan.tasks.map(() => id());
+    goal.stepOrder = taskIds;
+    const steps = plan.tasks.map(({ title, minutes, dependsOn }, index) => ({
+      id: taskIds[index],
+      goalId,
+      title,
+      minutes,
+      dependsOn: dependsOn.map((dependency) => taskIds[dependency]),
+    }));
+    next.unscheduledGoalTasks = [
+      ...(next.unscheduledGoalTasks ?? []),
+      ...steps,
+    ];
+    if (!later && projectStart)
+      bookGoalTask(next, steps[0].id, projectStart, today, minute);
+    next.draft = null;
+    next.sample = false;
+    return commit(state, next, later ? "Saved in Later" : "Plan approved");
+  }
   const created: Task[] = [];
   for (let index = 0; index < plan.tasks.length; index++) {
     const source = plan.tasks[index],
@@ -1488,6 +1766,8 @@ export function deleteGoal(
   );
   next.goals = next.goals.filter((goal) => goal.id !== goalId);
   next.tasks = next.tasks.filter((task) => !removedIds.has(task.id));
+  if (next.unscheduledGoalTasks)
+    next.unscheduledGoalTasks = next.unscheduledGoalTasks.filter((task) => task.goalId !== goalId);
   for (const task of next.tasks)
     task.dependsOn = task.dependsOn.filter((key) => !removedIds.has(key));
   for (const [key, taskId] of Object.entries(next.choices))
@@ -1500,6 +1780,17 @@ export function deleteGoal(
     );
   }
   return commit(state, next, "Goal deleted");
+}
+
+export function goalStepsInOrder<Step extends { id: string }>(
+  goal: Goal,
+  steps: Step[],
+): Step[] {
+  if (!goal.stepOrder) return steps;
+  const positions = new Map(goal.stepOrder.map((id, index) => [id, index]));
+  return [...steps].sort(
+    (a, b) => (positions.get(a.id) ?? positions.size) - (positions.get(b.id) ?? positions.size),
+  );
 }
 
 export function editGoal(
@@ -1525,12 +1816,20 @@ export function editGoal(
   const originalPending = state.tasks.filter(
     (task) => task.goalId === goalId && task.status === "pending",
   );
+  const unscheduled = state.unscheduledGoalTasks?.filter((task) => task.goalId === goalId) ?? [];
+  const editable = [...originalPending, ...unscheduled];
+  const editableIds = new Set(editable.map((task) => task.id));
+  const knownIds = new Set([
+    ...state.tasks.map((task) => task.id),
+    ...(state.unscheduledGoalTasks ?? []).map((task) => task.id),
+    ...(state.todos ?? []).map((task) => task.id),
+  ]);
   const completed = state.tasks.filter(
     (task) => task.goalId === goalId && task.status === "done",
   );
   if (
     !Array.isArray(edit.steps) ||
-    edit.steps.length > Math.max(30, originalPending.length) ||
+    edit.steps.length > Math.max(30, editable.length) ||
     (!edit.steps.length && (edit.kind === "recurring" || !completed.length))
   )
     throw new Error(
@@ -1548,8 +1847,7 @@ export function editGoal(
       typeof step.id !== "string" ||
       !step.id ||
       ids.has(step.id) ||
-      (state.tasks.some((task) => task.id === step.id) &&
-        !originalPending.some((task) => task.id === step.id))
+      (knownIds.has(step.id) && !editableIds.has(step.id))
     )
       throw new Error("Each editable step needs its own valid identity.");
     if (
@@ -1581,6 +1879,9 @@ export function editGoal(
   });
   goal.name = edit.name.trim();
   if (edit.color !== undefined) goal.color = edit.color;
+  if (edit.kind === "project")
+    goal.stepOrder = [...completed.map(({ id }) => id), ...ids];
+  else delete goal.stepOrder;
   const wasRecurring = !!goal.recurrence;
   const templates = steps.map(({ title, minutes }) => ({ title, minutes }));
   const recurringUnchanged =
@@ -1589,7 +1890,43 @@ export function editGoal(
     goal.recurrence!.perWeek === edit.perWeek &&
     JSON.stringify(goal.recurrence!.templates) === JSON.stringify(templates);
   if (recurringUnchanged) return commit(state, next, "Goal updated");
+  if (goal.scheduleStepsIndividually && edit.kind === "project") {
+    const byId = new Map(steps.map((step) => [step.id, step]));
+    const scheduledIds = new Set(originalPending.map((task) => task.id));
+    next.tasks = next.tasks.flatMap((task) => {
+      if (!scheduledIds.has(task.id)) return [task];
+      const step = byId.get(task.id);
+      return step ? [{ ...task, ...step }] : [];
+    });
+    const sameUnscheduled = steps.filter((step) => !scheduledIds.has(step.id));
+    next.unscheduledGoalTasks = [
+      ...(next.unscheduledGoalTasks ?? []).filter(
+        (task) => task.goalId !== goalId,
+      ),
+      ...sameUnscheduled.map((step) => {
+        const old = unscheduled.find((task) => task.id === step.id);
+        return {
+          ...step,
+          goalId,
+          ...(old?.minutes === step.minutes &&
+          old.suggestion &&
+          JSON.stringify(old.dependsOn) === JSON.stringify(step.dependsOn)
+            ? { suggestion: old.suggestion }
+            : {}),
+        };
+      }),
+    ];
+    for (const [key, taskId] of Object.entries(next.choices)) {
+      if (scheduledIds.has(taskId) && !byId.has(taskId))
+        delete next.choices[key];
+    }
+    validateBackup(next, today);
+    return commit(state, next, "Goal updated");
+  }
   if (edit.kind === "recurring") {
+    delete goal.scheduleStepsIndividually;
+    if (next.unscheduledGoalTasks)
+      next.unscheduledGoalTasks = next.unscheduledGoalTasks.filter((task) => task.goalId !== goalId);
     const anchor =
       wasRecurring && goal.recurrence!.perWeek === edit.perWeek
         ? goal.recurrence!.anchor
@@ -1625,12 +1962,12 @@ export function editGoal(
           };
       return { task, old };
     });
-    // Keep existing reservations for steps whose duration and prerequisites did not change.
+    // Removing a prerequisite leaves the existing reservation valid.
     const unchanged = pending.filter(
       ({ task, old }) =>
         old &&
         task.minutes === old.minutes &&
-        JSON.stringify(task.dependsOn) === JSON.stringify(old.dependsOn),
+        task.dependsOn.every((key) => old.dependsOn.includes(key)),
     );
     next.tasks.push(...unchanged.map(({ task }) => task));
     const kept = new Set(unchanged.map(({ task }) => task.id));
@@ -1678,7 +2015,8 @@ export function activateGoal(
   goalId: string,
   {
     today = localDate(state.settings.timezone),
-  }: Pick<ScheduleOptions, "today"> = {},
+    minute = localMinute(state.settings.timezone),
+  }: Pick<ScheduleOptions, "today" | "minute"> = {},
 ) {
   const next = copy(state),
     goal = next.goals.find((g) => g.id === goalId);
@@ -1686,26 +2024,37 @@ export function activateGoal(
     throw new Error("This goal is already active.");
   goal.status = "active";
   if (goal.visible === false) goal.visible = true;
-  if (goal.recurrence) goal.recurrence.anchor = today;
   const pending = next.tasks.filter(
     (t) => t.goalId === goalId && t.status === "pending",
   );
+  if (!goal.recurrence) {
+    goal.scheduleStepsIndividually = true;
+    const legacyIds = new Set(pending.map((task) => task.id));
+    next.tasks = next.tasks.filter((task) => !legacyIds.has(task.id));
+    next.unscheduledGoalTasks = [
+      ...(next.unscheduledGoalTasks ?? []),
+      ...goalStepsInOrder(goal, pending).map(({ id, title, minutes, dependsOn }) => ({
+        id,
+        title,
+        minutes,
+        dependsOn,
+        goalId,
+      })),
+    ];
+    for (const [key, taskId] of Object.entries(next.choices)) {
+      if (legacyIds.has(taskId)) delete next.choices[key];
+    }
+    suggestNextGoalTask(next, goalId, today, minute);
+    return commit(state, next, "Goal activated");
+  }
+  goal.recurrence.anchor = today;
   for (let i = 0; i < pending.length; i++) {
     const task = pending[i];
-    if (goal.recurrence)
-      task.occurrenceKey = addDays(
-        today,
-        Math.floor((i * 7) / goal.recurrence.perWeek),
-      );
-    place(
-      next,
-      task,
-      goal.recurrence
-        ? task.occurrenceKey!
-        : task.date < today
-          ? today
-          : task.date,
+    task.occurrenceKey = addDays(
+      today,
+      Math.floor((i * 7) / goal.recurrence.perWeek),
     );
+    place(next, task, task.occurrenceKey);
   }
   moveDependents(next);
   return commit(state, next, "Goal activated");
@@ -1957,6 +2306,13 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
       g.name.length > 120 ||
       !COLORS.includes(g.color) ||
       (g.visible !== undefined && typeof g.visible !== "boolean") ||
+      (g.scheduleStepsIndividually !== undefined &&
+        (g.scheduleStepsIndividually !== true || !!g.recurrence)) ||
+      (g.stepOrder !== undefined &&
+        (!!g.recurrence ||
+          !Array.isArray(g.stepOrder) ||
+          g.stepOrder.some((id) => typeof id !== "string" || !id) ||
+          new Set(g.stepOrder).size !== g.stepOrder.length)) ||
       !["active", "later"].includes(g.status)
     )
       throw new Error("The backup contains an invalid goal.");
@@ -1983,6 +2339,8 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
       name: g.name,
       color: g.color,
       ...(g.visible !== undefined ? { visible: g.visible } : {}),
+      ...(g.scheduleStepsIndividually ? { scheduleStepsIndividually: true as const } : {}),
+      ...(g.stepOrder ? { stepOrder: [...g.stepOrder] } : {}),
       status: g.status,
       recurrence: g.recurrence ? copy(g.recurrence) : null,
     };
@@ -2026,6 +2384,8 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     if (
       typeof t.id !== "string" ||
       (t.goalId !== null && !goalById.has(t.goalId)) ||
+      (t.scheduledTodo !== undefined &&
+        (t.scheduledTodo !== true || t.goalId !== null)) ||
       (t.calendarId !== undefined && (t.goalId !== null || !additionalIds.has(t.calendarId))) ||
       typeof t.title !== "string" ||
       !t.title.trim() ||
@@ -2053,6 +2413,7 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
         t.goalId !== null ||
         !series ||
         series.calendarId !== t.calendarId ||
+        (series.scheduledTodo && !t.scheduledTodo) ||
         !validDate(t.eventOccurrenceDate) ||
         !isEventOccurrence(series, t.eventOccurrenceDate)
       )
@@ -2086,6 +2447,7 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
       dependsOn: [...t.dependsOn],
       status: t.status,
       ...(t.allDay ? { allDay: true } : {}),
+      ...(t.scheduledTodo ? { scheduledTodo: t.scheduledTodo } : {}),
       ...(t.eventSeriesId
         ? {
             eventSeriesId: t.eventSeriesId,
@@ -2097,7 +2459,11 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
         : {}),
     };
   });
-  if (new Set(tasks.map((t) => t.id)).size !== tasks.length)
+  const unscheduledGoalTasks = raw.unscheduledGoalTasks === undefined
+    ? undefined
+    : validateUnscheduledGoalTasks(raw.unscheduledGoalTasks, goalById);
+  const goalSteps = [...tasks, ...(unscheduledGoalTasks ?? [])];
+  if (new Set(goalSteps.map((t) => t.id)).size !== goalSteps.length)
     throw new Error("The backup has duplicate tasks.");
   const occurrences = tasks
     .filter((task) => task.eventSeriesId)
@@ -2106,14 +2472,18 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     throw new Error("The backup has duplicate event occurrences.");
   const visited = new Set(),
     visiting = new Set();
-  const taskById = new Map(tasks.map((task) => [task.id, task]));
-  function visit(t: Task) {
+  const stepById = new Map(goalSteps.map((task) => [task.id, task]));
+  for (const goal of goals) {
+    if (goal.stepOrder?.some((id) => stepById.get(id)?.goalId !== goal.id))
+      throw new Error("The backup contains an invalid goal step order.");
+  }
+  function visit(t: Task | UnscheduledGoalTask) {
     if (visiting.has(t.id))
       throw new Error("The backup has a dependency cycle.");
     if (visited.has(t.id)) return;
     visiting.add(t.id);
     for (const key of t.dependsOn) {
-      const dep = taskById.get(key);
+      const dep = stepById.get(key);
       if (!dep || dep.goalId !== t.goalId)
         throw new Error("The backup has an invalid prerequisite.");
       visit(dep);
@@ -2121,7 +2491,7 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     visiting.delete(t.id);
     visited.add(t.id);
   }
-  tasks.forEach(visit);
+  goalSteps.forEach(visit);
   const draft = validDraft(raw.draft) ? copy(raw.draft) : null;
   if (
     raw.personalCalendar !== undefined &&
@@ -2145,8 +2515,9 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     sample: !!raw.sample,
     goals,
     tasks,
+    ...(unscheduledGoalTasks ? { unscheduledGoalTasks } : {}),
     ...(raw.todos !== undefined
-      ? { todos: validateTodos(raw.todos, tasks) }
+      ? { todos: validateTodos(raw.todos, goalSteps) }
       : {}),
     ...(eventSeries ? { eventSeries } : {}),
     settings,
@@ -2156,16 +2527,69 @@ export function validateBackup(input: unknown, today?: string): CalendarState {
     recovery: null,
     lastRecoveryDay: validDate(raw.lastRecoveryDay) ? raw.lastRecoveryDay : "",
   };
+  const taskById = new Map(tasks.map((task) => [task.id, task]));
   for (const [key, value] of Object.entries(raw.choices || {}))
     if (
       taskById.has(value) &&
       `${taskById.get(value)!.date}/${taskById.get(value)!.slotId}` === key
     )
       next.choices[key] = value;
+  for (const task of tasks) {
+    if (task.status === "pending" && goalFor(next, task)?.scheduleStepsIndividually &&
+        !followsPrerequisites(next, task, task))
+      throw new Error("Schedule dependent steps after their unfinished prerequisites.");
+  }
   validateRepeatConflicts(next, today);
   return next;
 }
-function validateTodos(input: unknown, tasks: Task[]): Todo[] {
+function validateUnscheduledGoalTasks(
+  input: unknown,
+  goals: ReadonlyMap<string, CalendarState["goals"][number]>,
+): UnscheduledGoalTask[] {
+  if (!Array.isArray(input))
+    throw new Error("The backup contains invalid unscheduled goal steps.");
+  const suggestedGoals = new Set<string>();
+  return input.map((task) => {
+    if (
+      !task ||
+      typeof task.id !== "string" ||
+      !task.id ||
+      !goals.get(task.goalId)?.scheduleStepsIndividually ||
+      typeof task.title !== "string" ||
+      !task.title.trim() ||
+      task.title.length > 180 ||
+      !Number.isInteger(task.minutes) ||
+      task.minutes < 5 ||
+      task.minutes > 60 ||
+      !Array.isArray(task.dependsOn)
+    )
+      throw new Error("The backup contains an invalid unscheduled goal step.");
+    const suggestion = task.suggestion;
+    if (suggestion !== undefined) {
+      if (
+        !suggestion ||
+        !validDate(suggestion.date) ||
+        !Number.isInteger(suggestion.start) ||
+        suggestion.start < 0 ||
+        suggestion.start + task.minutes > 1440 ||
+        suggestedGoals.has(task.goalId)
+      )
+        throw new Error("The backup contains an invalid goal task suggestion.");
+      suggestedGoals.add(task.goalId);
+    }
+    return {
+      id: task.id,
+      goalId: task.goalId,
+      title: task.title,
+      minutes: task.minutes,
+      dependsOn: [...task.dependsOn],
+      ...(suggestion
+        ? { suggestion: { date: suggestion.date, start: suggestion.start } }
+        : {}),
+    };
+  });
+}
+function validateTodos(input: unknown, tasks: Pick<Task, "id">[]): Todo[] {
   if (!Array.isArray(input))
     throw new Error("The backup contains an invalid to do list.");
   const seen = new Set(tasks.map((task) => task.id));
@@ -2206,7 +2630,8 @@ function validDraft(input: unknown): input is PlannerDraft {
   if (
     !draft ||
     typeof draft.intention !== "string" ||
-    draft.intention.length > 4000
+    draft.intention.length > 4000 ||
+    (draft.source !== undefined && draft.source !== "ai" && draft.source !== "manual")
   )
     return false;
   const p = draft.plan;

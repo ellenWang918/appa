@@ -1,5 +1,5 @@
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type {
   CSSProperties,
   RefObject,
@@ -17,7 +17,7 @@ import type {
   HolidayLookup,
   Slot,
   Task,
-  Todo,
+  SchedulableTodo,
   TimelineResizeEdge,
 } from "../../types";
 import * as cal from "../../calendar";
@@ -32,7 +32,11 @@ import {
 import { errorMessage } from "../../errors";
 import { useTimelineResize } from "../../useTimelineResize";
 import { useCalendarQueries } from "../../useCalendarQueries";
-import { GoalStepCheckbox } from "../goals/GoalStepCheckbox";
+import {
+  layoutTimelineEvents,
+  MIN_TIMELINE_CARD_HEIGHT,
+} from "../../timelineLayout";
+import { CalendarTaskCompletionCheckbox } from "../ui/TaskCompletionCheckbox";
 
 const timelineEnd = 24 * 60;
 const hours = Array.from({ length: 25 }, (_, i) => i * 60);
@@ -68,9 +72,9 @@ export function CalendarTimeline({
   onSlot: (slot: Slot, anchor: HTMLElement) => void;
   onMove: (task: Task, date: string, start: number, minutes?: number) => void;
   onToggleTaskCompletion: (task: Task) => void;
-  draggedTodo: Todo | null;
+  draggedTodo: SchedulableTodo | null;
   onScheduleTodo: (
-    todo: Todo,
+    todo: SchedulableTodo,
     date: string,
     start: number,
     allDay?: boolean,
@@ -100,6 +104,17 @@ export function CalendarTimeline({
     grabOffset: number;
   } | null>(null);
   const [drag, setDrag] = useState<typeof source.current>(null);
+  const [gridHeight, setGridHeight] = useState(0);
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    setGridHeight(grid.getBoundingClientRect().height);
+    const observer = new ResizeObserver(([entry]) =>
+      setGridHeight(entry.contentRect.height),
+    );
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [gridRef]);
   const [target, setTarget] = useState<{
     date: string;
     start: number;
@@ -109,6 +124,7 @@ export function CalendarTimeline({
   const movingItem = drag?.task ?? draggedTodo;
   const movingColor =
     drag?.color ??
+    (draggedTodo && "goalId" in draggedTodo ? cal.goalFor(state, draggedTodo)?.color : undefined) ??
     cal.calendarForEvent(state, { calendarId: cal.defaultCalendarId(state) })?.color ??
     "slate";
 
@@ -151,6 +167,8 @@ export function CalendarTimeline({
           source.current.task.minutes,
           today,
         );
+      else if (draggedTodo && "goalId" in draggedTodo)
+        cal.validateGoalTaskPlacement(state, draggedTodo.id, { date, start }, today, currentMinute);
       else cal.validateTodoPlacement(state, draggedTodo!.id, date, start);
     } catch (caught) {
       error = errorMessage(caught);
@@ -165,7 +183,10 @@ export function CalendarTimeline({
   const queries = useCalendarQueries(state);
   const slotsByDay = dates.map((date) => ({
     date,
-    slots: queries.slotsFor(date),
+    cards: layoutTimelineEvents(
+      queries.slotsFor(date),
+      gridHeight / timelineEnd,
+    ),
   }));
   const currentDayIndex = dates.indexOf(today);
   const gridStyle = {
@@ -268,13 +289,15 @@ export function CalendarTimeline({
             queries={queries}
             dates={dates}
             state={visibleState}
+            today={today}
             holidays={holidays}
             selectedTask={selectedTask}
             draft={draft}
             onSlot={onSlot}
+            onToggleTaskCompletion={onToggleTaskCompletion}
             onCreate={onCreate}
             onDraftAnchor={onDraftAnchor}
-            draggedTodo={draggedTodo}
+            draggedTodo={draggedTodo && "done" in draggedTodo ? draggedTodo : null}
             onScheduleTodo={onScheduleTodo}
           />
         </div>
@@ -289,7 +312,7 @@ export function CalendarTimeline({
               </span>
             ))}
           </div>
-          {slotsByDay.map(({ date, slots }) => (
+          {slotsByDay.map(({ date, cards }) => (
             <div
               className={`day-column${cal.isWeekend(date) ? " is-weekend" : ""}`}
               key={date}
@@ -345,16 +368,16 @@ export function CalendarTimeline({
                   style={{ top: `${(minute / timelineEnd) * 100}%` }}
                 />
               ))}
-              {slots.map((slot, index) => (
+              {cards.map(({ slot, height, lane, laneCount }) => (
                 <CalendarEvent
                   key={slot.id}
                   slot={slot}
                   state={state}
                   today={today}
                   onToggleTaskCompletion={onToggleTaskCompletion}
-                  available={
-                    (slots[index + 1]?.start ?? timelineEnd) - slot.start
-                  }
+                  height={height}
+                  lane={lane}
+                  laneCount={laneCount}
                   selected={slot.tasks.some((task) => task.id === selectedTask)}
                   onClick={(event) => onSlot(slot, event.currentTarget)}
                   dragging={slot.tasks.some(
@@ -410,7 +433,7 @@ export function CalendarTimeline({
                   aria-hidden="true"
                   style={{
                     top: `${(resize.preview.start / timelineEnd) * 100}%`,
-                    height: `max(18px, calc(${(resize.preview.minutes / timelineEnd) * 100}% - 2px))`,
+                    height: `max(${MIN_TIMELINE_CARD_HEIGHT}px, calc(${(resize.preview.minutes / timelineEnd) * 100}% - 2px))`,
                   }}
                 >
                   <span className="calendar-drop-label">
@@ -430,7 +453,7 @@ export function CalendarTimeline({
                   aria-hidden="true"
                   style={{
                     top: `${(target.start / timelineEnd) * 100}%`,
-                    height: `max(20px, calc(${(movingItem.minutes / timelineEnd) * 100}% - 2px))`,
+                    height: `max(${MIN_TIMELINE_CARD_HEIGHT}px, calc(${(movingItem.minutes / timelineEnd) * 100}% - 2px))`,
                   }}
                 >
                   <span className="calendar-drop-label">
@@ -483,7 +506,9 @@ function CalendarEvent({
   today,
   onToggleTaskCompletion,
   onClick,
-  available,
+  height,
+  lane,
+  laneCount,
   selected,
   dragging,
   draggable,
@@ -502,7 +527,9 @@ function CalendarEvent({
   today: string;
   onToggleTaskCompletion: (task: Task) => void;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
-  available: number;
+  height: number;
+  lane: number;
+  laneCount: number;
   selected: boolean;
   dragging: boolean;
   draggable: boolean;
@@ -528,21 +555,28 @@ function CalendarEvent({
     goal = cal.goalFor(state, task),
     shared = slot.tasks.length > 1 && !slot.chosen,
     blocked = cal.isBlocked(state, task);
+  const checkable = cal.isCalendarTask(task);
+  const entryType = goal?.name ?? (checkable ? t("Task") : t("Event"));
+  const shortSlot = height === MIN_TIMELINE_CARD_HEIGHT;
   return (
     <div
-      className={`timeline-event${goal ? " timeline-goal-step" : ""}${resizing ? " resizing" : ""}`}
+      className={`timeline-event${checkable ? " timeline-checkable" : ""}${shortSlot ? " timeline-short-slot" : ""}${resizing ? " resizing" : ""}`}
       data-task-id={task.id}
       data-goal-color={cal.slotGoalColor(state, slot)}
-      style={{
-        top: `${(slot.start / timelineEnd) * 100}%`,
-        height: `min(max(18px, calc(${(slot.duration / timelineEnd) * 100}% - 2px)), calc(${(available / timelineEnd) * 100}% - 1px))`,
-        maxHeight: `calc(${(available / timelineEnd) * 100}% - 1px)`,
-      }}
+      style={
+        {
+          top: `${(slot.start / timelineEnd) * 100}%`,
+          height,
+          "--event-lane-start": `${(lane / laneCount) * 100}%`,
+          "--event-lane-end": `${((laneCount - lane - 1) / laneCount) * 100}%`,
+        } as CSSProperties
+      }
     >
       <button
         data-goal-color={cal.slotGoalColor(state, slot)}
+        data-entry-type={checkable ? "task" : "event"}
         className={`calendar-event ${goal?.color ?? "indigo"} ${shared ? "shared" : ""} ${slot.done ? "done" : ""} ${blocked ? "blocked" : ""} ${slot.duration < 40 ? "compact" : ""} ${selected ? "selected" : ""} ${dragging ? "dragging" : ""}`}
-        title={`${shared ? "Choose one" : task.title} · ${goal?.name ?? t("Event")}`}
+        title={`${shared ? "Choose one" : task.title} · ${entryType}`}
         onClick={onClick}
         draggable={draggable}
         onDragStart={onDragStart}
@@ -562,9 +596,11 @@ function CalendarEvent({
         })}
       >
         <strong>
-          {slot.done && !goal && <Check size={13} />}
+          {slot.done && !checkable && <Check size={13} />}
           {blocked && <LockSimple size={11} />}
-          {shared ? t("Choose one") : task.title}
+          <span className="event-title">
+            {shared ? t("Choose one") : task.title}
+          </span>
           {slot.duration < 40 && (
             <span className="event-start">{clockTime(slot.start)}</span>
           )}
@@ -578,11 +614,11 @@ function CalendarEvent({
             {slot.tasks.map((t) => `${t.title} ${t.minutes} min`).join(" / ")}
           </span>
         ) : (
-          <small>{goal?.name ?? t("Event")}</small>
+          <small>{entryType}</small>
         )}
       </button>
-      {goal && (
-        <GoalStepCheckbox
+      {checkable && (
+        <CalendarTaskCompletionCheckbox
           state={state}
           task={task}
           today={today}

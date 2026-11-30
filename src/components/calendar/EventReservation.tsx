@@ -1,6 +1,7 @@
 import type { EventDraft } from "../../types";
 import { useInterfaceText } from "../workspace/InterfaceLanguage";
 import { clockTime } from "../../calendar";
+import { MIN_TIMELINE_CARD_HEIGHT } from "../../timelineLayout";
 
 export function EventReservation({
   draft,
@@ -35,7 +36,7 @@ export function EventReservation({
           ? undefined
           : {
               top: `${(draft.start / 1440) * 100}%`,
-              height: `max(20px, calc(${(draft.minutes / 1440) * 100}% - 2px))`,
+              height: `max(${MIN_TIMELINE_CARD_HEIGHT}px, calc(${(draft.minutes / 1440) * 100}% - 2px))`,
             }
       }
     >

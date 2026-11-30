@@ -21,14 +21,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { MiniCalendar, MonthCalendar } from "./components/calendar/CalendarViews";
 import { CalendarTimeline } from "./components/calendar/CalendarTimeline";
-import appaCharacter from "./assets/appa-character.svg";
-import { GoalStepCheckbox } from "./components/goals/GoalStepCheckbox";
+import { RecoveryDialog } from "./components/calendar/RecoveryDialog";
+import appaCharacter from "../build/appa.svg";
+import { CalendarTaskCompletionCheckbox } from "./components/ui/TaskCompletionCheckbox";
 import { YearCalendar } from "./components/calendar/YearCalendar";
 import { ResizableDayPanels } from "./components/workspace/ResizableDayPanels";
 import { useHolidayCalendar } from "./useHolidayCalendar";
 import { holidayLabel } from "./holidayDates";
 import { monthStart, weekNumber } from "./calendarDates";
-import type { CalendarState, EventDraft, Slot, Task, Todo } from "./types";
+import type { CalendarState, EventDraft, GoalTaskTime, SchedulableTodo, Slot, Task, Todo } from "./types";
 import { TodoPanel } from "./components/workspace/TodoPanel";
 import { errorMessage } from "./errors";
 import {
@@ -36,7 +37,6 @@ import {
   CaretLeft,
   CaretRight,
   CheckCircle,
-  Clock,
   GearSix,
   LockSimple,
   Laptop,
@@ -51,6 +51,7 @@ import { moveTimelineTask, resizeTimelineTask } from "./timelineDrag";
 import { Planner } from "./components/goals/Planner";
 import { Settings } from "./components/settings/Settings";
 import { GoalDetails } from "./components/goals/GoalDetails";
+import { GoalTaskSchedule } from "./components/goals/GoalTaskSchedule";
 import { Dialog, IconButton } from "./components/ui/Primitives";
 import { TaskCard } from "./components/event-card/TaskCard";
 import { Toast } from "./components/ui/Toast";
@@ -257,11 +258,14 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
     showVisibleMonth,
     showVisibleYear,
   } = navigation;
-  const [draggedTodo, setDraggedTodo] = useState<Todo | null>(null);
+  const [draggedTodo, setDraggedTodo] = useState<SchedulableTodo | null>(null);
+  const [schedulingGoalTaskId, setSchedulingGoalTaskId] = useState<string | null>(null);
+  const schedulingGoalTask = state.unscheduledGoalTasks?.find((item) => item.id === schedulingGoalTaskId);
   const [todoPanelOpen, setTodoPanelOpen] = useState(true);
   const [destructiveName, setDestructiveName] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [taskAnchor, setTaskAnchor] = useState<HTMLElement | null>(null);
+  const pendingChoiceFocus = useRef<string | null>(null);
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
   const [eventAnchor, setEventAnchor] = useState<HTMLElement | null>(null);
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
@@ -273,6 +277,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
   } | null>(null);
   const [modal, setModal] = useState<
     | "planner"
+    | "review-plan"
     | "settings"
     | "goals"
     | "goal"
@@ -428,7 +433,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
       change(
         (previous) => reopening
           ? cal.reopenTask(previous, task.id)
-          : cal.completeTask(previous, task.id, todayRef.current),
+          : cal.completeTask(previous, task.id, todayRef.current, currentMinute),
         reopening ? t("Marked as incomplete.") : t("Progress saved."),
       ),
     );
@@ -557,8 +562,37 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
     setError("");
     setNotice(t("Added to To do list."));
   }
+  function revealGoalTask(task: Task) {
+    selectDate(task.date);
+    if (view === "month" || view === "year") setView("day");
+    setSelectedTask(task.id);
+    pendingEventReveal.current = {
+      id: task.id,
+      start: task.start,
+      allDay: false,
+    };
+    setEventRevealRequest((request) => request + 1);
+  }
+  function confirmGoalTime(taskId: string, time: GoalTaskTime) {
+    const next = cal.scheduleGoalTask(
+      latestState.current,
+      taskId,
+      time,
+      todayRef.current,
+      currentMinute,
+    );
+    setState(next);
+    setSchedulingGoalTaskId(null);
+    setEventDraft(null);
+    setDetailsOpen(false);
+    setTaskAnchor(null);
+    const task = cal.taskFor(next, taskId);
+    if (task) revealGoalTask(task);
+    setError("");
+    setNotice(t("Goal step scheduled."));
+  }
   function scheduleTodo(
-    todo: Todo,
+    todo: SchedulableTodo,
     date: string,
     start: number,
     allDay = false,
@@ -566,6 +600,10 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
     setDraggedTodo(null);
     guard.request(() => {
       try {
+        if ("goalId" in todo) {
+          confirmGoalTime(todo.id, { date, start });
+          return;
+        }
         const next = cal.scheduleTodo(
           latestState.current,
           todo.id,
@@ -925,23 +963,28 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
           )}
           {state.recovery && (
             <div className="recovery" role="status">
-              <span>
-                <strong>{t("A fresh start for today.")}</strong> {t("Moved")}{" "}
-                {state.recovery.moved} {t("tasks and consolidated")}{" "}
-                {state.recovery.consolidated}{" "}
-                {t("older repeats. Project steps stay in order.")}
-              </span>
-              <button onClick={() => openModal("recovery")}>
-                {t("Review changes")}
-              </button>
-              {state.undo?.label === "Recovery" && (
-                <button onClick={() => change(cal.undoChange)}>
-                  {t("Undo recovery")}
-                </button>
-              )}
+              <div className="recovery-content">
+                <span>
+                  <strong>{t("A fresh start for today.")}</strong> {t("Moved")}{" "}
+                  {state.recovery.moved} {t("tasks and consolidated")}{" "}
+                  {state.recovery.consolidated}{" "}
+                  {t("older repeats. Project steps stay in order.")}
+                </span>
+                <div className="recovery-actions">
+                  <button onClick={() => openModal("recovery")}>
+                    {t("Review changes")}
+                  </button>
+                  {state.undo?.label === "Recovery" && (
+                    <button onClick={() => change(cal.undoChange)}>
+                      {t("Undo the changes")}
+                    </button>
+                  )}
+                </div>
+              </div>
               <IconButton
                 className="icon-button"
                 aria-label={t("Dismiss recovery notice")}
+                showTooltip={false}
                 onClick={() =>
                   setState((previous) => ({ ...previous, recovery: null }))
                 }
@@ -989,6 +1032,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   month={monthStart(selectedDay)}
                   state={displayState}
                   selectedDay={selectedDay}
+                  selectedTask={selectedTask}
                   today={today}
                   holidays={holidays}
                   onSelect={(date) =>
@@ -1000,7 +1044,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   onSlot={openSlot}
                   onToggleTaskCompletion={toggleTaskCompletion}
                   onCreate={openEvent}
-                  draggedTodo={draggedTodo}
+                  draggedTodo={draggedTodo && "done" in draggedTodo ? draggedTodo : null}
                   onScheduleTodo={scheduleTodo}
                   draft={eventDraft}
                   onDraftAnchor={setEventAnchor}
@@ -1113,19 +1157,20 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                         <ul className="day-task-items">
                           {daySlots.map((slot) => {
                             const task = slot.chosen || slot.tasks[0];
+                            const checkable = cal.isCalendarTask(task);
+                            const color = cal.slotGoalColor(state, slot);
                             const selected = slot.tasks.some(
                               (item) => item.id === selectedTask,
                             );
                             return (
                               <li
                                 key={slot.id}
-                                className={task.goalId ? "agenda-goal-step" : undefined}
+                                className={checkable ? "agenda-checkable" : undefined}
+                                data-goal-color={checkable ? color : undefined}
                               >
                                 <button
-                                  data-goal-color={cal.slotGoalColor(
-                                    state,
-                                    slot,
-                                  )}
+                                  data-goal-color={color}
+                                  data-entry-type={checkable ? "task" : "event"}
                                   className={[
                                     "agenda-card",
                                     cal.goalFor(state, task)?.color ?? "indigo",
@@ -1151,7 +1196,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                                     </h3>
                                     <p>
                                       {cal.goalFor(state, task)?.name ??
-                                        t("Event")}{" "}
+                                        (checkable ? t("Task") : t("Event"))}{" "}
                                       {t("·")}{" "}
                                       {task.allDay ? (
                                         t("All day")
@@ -1165,7 +1210,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                                         : ""}
                                     </p>
                                   </div>
-                                  {task.goalId ? null : slot.done ? (
+                                  {checkable ? null : slot.done ? (
                                     <CheckCircle
                                       size={18}
                                       aria-label={t("Completed")}
@@ -1179,8 +1224,8 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                                     <ArrowRight size={18} />
                                   )}
                                 </button>
-                                {task.goalId && (
-                                  <GoalStepCheckbox
+                                {checkable && (
+                                  <CalendarTaskCompletionCheckbox
                                     state={state}
                                     task={task}
                                     today={today}
@@ -1266,9 +1311,9 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                   guard.request(() => {
                     setState((previous) => ({
                       ...previous,
-                      draft: { intention, plan },
+                      draft: { intention, plan, source: "ai" },
                     }));
-                    openModal("planner");
+                    openModal(plan ? "review-plan" : "planner");
                   })
                 }
               />
@@ -1276,6 +1321,9 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             <TodoPanel
               open={todoPanelOpen}
               todos={state.todos ?? []}
+              state={state}
+              today={today}
+              minute={currentMinute}
               color={cal.calendarForEvent(state, { calendarId: cal.defaultCalendarId(state) })?.color ?? "slate"}
               onAdd={addTodo}
               onToggle={(id) =>
@@ -1286,9 +1334,29 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
               }
               onDrag={setDraggedTodo}
               onSchedule={openTodoSchedule}
+              onChooseGoalTime={(id) => guard.request(() => setSchedulingGoalTaskId(id))}
+              onConfirmGoalTime={(id, time) => guard.request(() => {
+                try {
+                  confirmGoalTime(id, time);
+                } catch (caught) {
+                  setError(errorMessage(caught));
+                }
+              })}
             />
           </div>
         </div>
+        {schedulingGoalTask && (
+          <GoalTaskSchedule
+            key={schedulingGoalTask.id}
+            task={schedulingGoalTask}
+            state={state}
+            today={today}
+            selectedDay={selectedDay}
+            minute={currentMinute}
+            onClose={() => setSchedulingGoalTaskId(null)}
+            onSave={(time) => confirmGoalTime(schedulingGoalTask.id, time)}
+          />
+        )}
         {detailsOpen && cardTask && (
           <TaskCard
             key={cardTask.id}
@@ -1296,6 +1364,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             task={cardTask}
             anchor={taskAnchor}
             today={today}
+            pendingChoiceFocus={pendingChoiceFocus}
             onClose={() => guard.request(() => setDetailsOpen(false))}
             onSave={(edit) => {
               const next = cal.editTask(state, cardTask.id, edit, today);
@@ -1364,6 +1433,12 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                 setError(errorMessage(caught));
               }
             }}
+            onConvertToScheduledTodo={() =>
+              change(
+                (current) => cal.convertEventToScheduledTodo(current, cardTask.id),
+                t("Changed to task."),
+              )
+            }
             onRemoveDate={() => {
               try {
                 setState(cal.unscheduleEvent(latestState.current, cardTask.id));
@@ -1376,24 +1451,31 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                 setError(errorMessage(caught));
               }
             }}
-            onRemove={() => {
+            onRemove={(scope = "occurrence") => {
               try {
                 setState(
                   cardTask.goalId === null
-                    ? cal.removeEvent(latestState.current, cardTask.id)
+                    ? cal.removeEvent(latestState.current, cardTask.id, scope)
                     : cal.removeGoalStep(latestState.current, cardTask.id, todayRef.current),
                 );
                 setDetailsOpen(false);
                 setSelectedTask(null);
                 setError("");
                 setNotice(
-                  cardTask.goalId === null
-                    ? t("Event deleted.")
-                    : cardTask.activityId
-                      ? t("Step skipped.")
-                      : t("Step deleted."),
+                  cardTask.scheduledTodo
+                    ? scope === "following"
+                      ? t("Future occurrences deleted.")
+                      : t("Task deleted.")
+                    : cardTask.goalId === null
+                      ? scope === "following"
+                        ? t("Future events deleted.")
+                        : t("Event deleted.")
+                      : cardTask.activityId
+                        ? t("Step skipped.")
+                        : t("Step deleted."),
                 );
               } catch (caught) {
+                if (scope === "following") throw caught;
                 setError(errorMessage(caught));
               }
             }}
@@ -1405,6 +1487,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
               })
             }
             onChoice={(task) => {
+              if (task.id !== cardTask.id) pendingChoiceFocus.current = task.id;
               change((previous) =>
                 cal.selectChoice(previous, task.date, task.slotId, task.id),
               );
@@ -1441,7 +1524,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
                 : cal.createEvent(state, event, today);
               setState(cal.revealEventCalendar(next, next.tasks[next.tasks.length - 1]));
               setError("");
-              setNotice(t("Event created."));
+              setNotice(eventDraft.todoId ? t("Task scheduled.") : t("Event created."));
               guard.run(() => {
                 closeEvent(true);
                 selectDate(event.date);
@@ -1464,66 +1547,48 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
           onChange={readImport}
         />
         {modal === "recovery" && state.recovery && (
-          <Dialog
-            title={t("Your recovery summary")}
+          <RecoveryDialog
+            recovery={state.recovery}
+            language={state.settings.language}
             onClose={() => guard.request(() => setModal(null))}
-          >
-            <div className="dialog-body">
-              <p className="muted">
-                {state.recovery.choices || 0}{" "}
-                {t("shared slots need a choice. Nothing was marked complete.")}
-              </p>
-              <ul className="goal-task-list">
-                {state.recovery.changes?.map((item) => (
-                  <li key={item.id}>
-                    <Clock size={18} />
-                    <span>
-                      {item.title}
-                      <small>
-                        {cal.dateLabel(item.from, {
-                          day: "numeric",
-                          month: "short",
-                        })}{" "}
-                        {t("→")}{" "}
-                        {item.status === "consolidated"
-                          ? t("Consolidated missed repeat")
-                          : cal.dateLabel(item.to, {
-                              day: "numeric",
-                              month: "short",
-                            })}
-                      </small>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <button
-                className="secondary full"
-                onClick={() => {
-                  change(cal.undoChange);
-                  setModal(null);
-                }}
-              >
-                {t("Undo this recovery")}
-              </button>
-            </div>
-          </Dialog>
+            onUndo={
+              state.undo?.label === "Recovery"
+                ? () => {
+                    change(cal.undoChange);
+                    setModal(null);
+                  }
+                : undefined
+            }
+          />
         )}
-        {modal === "planner" && (
+        {(modal === "planner" || modal === "review-plan") && (
           <Planner
             state={state}
+            startWithComposer={modal === "planner"}
+            today={today}
+            minute={currentMinute}
             onClose={() => guard.request(() => setModal(null))}
             onDraft={(draft) =>
               setState((previous) => ({ ...previous, draft }))
             }
             onApprove={(plan, options) => {
-              setState(
-                cal.extendRecurrences(
-                  cal.approvePlan(state, plan, { ...options, today }),
-                  today,
-                ),
-              );
+              const approved = cal.approvePlan(latestState.current, plan, {
+                ...options,
+                today: todayRef.current,
+                minute: currentMinute,
+              });
+              setState(cal.extendRecurrences(approved, todayRef.current));
               setModal(null);
-              goToday();
+              if (!options.later && options.projectStart !== undefined) {
+                setTodoPanelOpen(true);
+                if (options.projectStart) {
+                  const goalId = approved.goals.at(-1)?.id;
+                  const task = approved.tasks.find((item) => item.goalId === goalId);
+                  if (task) revealGoalTask(task);
+                }
+              } else {
+                goToday();
+              }
               setNotice(
                 options.later ? "Saved for later." : "Your plan is ready.",
               );
@@ -1591,11 +1656,12 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             onActivate={() => {
               setState(
                 cal.extendRecurrences(
-                  cal.activateGoal(state, goal.id, { today }),
+                  cal.activateGoal(latestState.current, goal.id, { today, minute: currentMinute }),
                   today,
                 ),
               );
               setModal(null);
+              if (!goal.recurrence) setTodoPanelOpen(true);
               setNotice("Goal activated.");
             }}
           />
@@ -1608,7 +1674,7 @@ function AppContent({ initial }: { initial: ReturnType<typeof load> }) {
             <div className="dialog-body">
               <p>
                 {t("This backup contains")} {pendingImport.goals.length}{" "}
-                {t("goals and")} {pendingImport.tasks.length}{" "}
+                {t("goals and")} {pendingImport.tasks.length + (pendingImport.unscheduledGoalTasks?.length ?? 0)}{" "}
                 {t(
                   "tasks. It will replace all current goals, events, repeating series, history and choices on this device.",
                 )}

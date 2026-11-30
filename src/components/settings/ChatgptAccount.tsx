@@ -112,10 +112,12 @@ export function ChatgptSignIn({
   auth,
   disabled = false,
   variant = "supporting",
+  showSignInHelp = true,
 }: {
   auth: ChatgptConnection;
   disabled?: boolean;
   variant?: "primary" | "supporting";
+  showSignInHelp?: boolean;
 }) {
   const t = useInterfaceText();
   return (
@@ -129,74 +131,78 @@ export function ChatgptSignIn({
           ". Your messages and the calendar context needed for your request go to OpenAI.",
         )}
       </p>
-      {!!auth.connection?.accounts.length && (
-        <label className="field small">
-          {t("Account")}
-          <select
-            value={auth.accountId}
-            disabled={!!auth.busy || disabled}
-            onChange={(event) => auth.setAccountId(event.target.value)}
-          >
-            <option value="">{t("Connect another account")}</option>
-            {auth.connection.accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className="connect-actions">
-        {auth.link ? (
-          <>
-            <a
-              className="primary"
-              href={auth.link}
-              target="_blank"
-              rel="noreferrer"
+      <div className="sign-in-controls">
+        {!!auth.connection?.accounts.length && (
+          <label className="field small">
+            {t("Account")}
+            <select
+              value={auth.accountId}
+              disabled={!!auth.busy || disabled}
+              onChange={(event) => auth.setAccountId(event.target.value)}
             >
-              {t("Continue to ChatGPT")}
-              <ArrowSquareOut size={16} aria-hidden="true" />
-              <span className="sr-only">{t("(opens in a new tab)")}</span>
-            </a>
+              <option value="">{t("Connect another account")}</option>
+              {auth.connection.accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="connect-actions">
+          {auth.link ? (
+            <>
+              <a
+                className="primary"
+                href={auth.link}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t("Continue to ChatGPT")}
+                <ArrowSquareOut size={16} aria-hidden="true" />
+                <span className="sr-only">{t("(opens in a new tab)")}</span>
+              </a>
+              <button
+                type="button"
+                className="supporting"
+                disabled={!!auth.busy || disabled}
+                onClick={auth.check}
+              >
+                {auth.busy === "check" ? t("Checking…") : t("Check connection")}
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              className="supporting"
-              disabled={!!auth.busy || disabled}
-              onClick={auth.check}
+              className={variant}
+              disabled={!!auth.busy || disabled || !auth.connection}
+              onClick={auth.connect}
             >
-              {auth.busy === "check" ? t("Checking…") : t("Check connection")}
+              {auth.busy === "connect"
+                ? t("Preparing sign-in…")
+                : t("Sign in with ChatGPT")}
             </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className={variant}
-            disabled={!!auth.busy || disabled || !auth.connection}
-            onClick={auth.connect}
-          >
-            {auth.busy === "connect"
-              ? t("Preparing sign-in…")
-              : t("Sign in with ChatGPT")}
-          </button>
-        )}
+          )}
+        </div>
       </div>
-      <p className="fine-print">
-        {desktop
-          ? t(
-              "Sign in once. appa securely remembers your account on this computer.",
-            )
-          : t("Sign-in is remembered in the desktop app.")}{" "}
-        <a
-          href="https://developers.openai.com/siwc/token-sharing-open-source"
-          target="_blank"
-          rel="noreferrer"
-        >
-          {t("How it works")}
-          <ArrowSquareOut size={12} aria-hidden="true" />
-          <span className="sr-only">{t("(opens in a new tab)")}</span>
-        </a>
-      </p>
+      {showSignInHelp && (
+        <p className="fine-print">
+          {desktop
+            ? t(
+                "Sign in once. appa securely remembers your account on this computer.",
+              )
+            : t("Sign-in is remembered in the desktop app.")}{" "}
+          <a
+            href="https://developers.openai.com/siwc/token-sharing-open-source"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("How it works")}
+            <ArrowSquareOut size={12} aria-hidden="true" />
+            <span className="sr-only">{t("(opens in a new tab)")}</span>
+          </a>
+        </p>
+      )}
     </>
   );
 }

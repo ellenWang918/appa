@@ -117,6 +117,7 @@ export function eventForSeriesDate(
     eventSeriesId: series.id,
     eventOccurrenceDate: date,
     ...(series.allDay ? { allDay: true } : {}),
+    ...(series.scheduledTodo ? { scheduledTodo: true } : {}),
   };
 }
 export function virtualEventsForDate(

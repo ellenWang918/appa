@@ -121,6 +121,15 @@ test("Catch up moves dependent steps in order and keeps independent work", () =>
     1,
   );
   assert.equal(next.recovery.consolidated, 1);
+  for (const change of next.recovery.changes) {
+    const original = state.tasks.find((task) => task.id === change.id);
+    const updated = next.tasks.find((task) => task.id === change.id);
+    assert.deepEqual([change.from, change.fromStart], [original.date, original.start]);
+    assert.deepEqual([change.to, change.toStart], [updated.date, updated.start]);
+    assert.equal(change.minutes, original.minutes);
+    assert.equal(change.color, c.goalFor(state, original).color);
+    assert.equal(change.status, updated.status);
+  }
   for (const date of new Set(next.tasks.map((t) => t.date)))
     feasible(next, date);
   assert.equal(c.catchUp(next, today, 1080), next);
@@ -235,7 +244,8 @@ test("Later goals activate alongside existing goals, survive reload/import, and 
   state = c.activateGoal(state, secondId, { today });
   assert.equal(state.goals.filter((g) => g.status === "active").length, 4);
   assert.equal(state.goals.length, before.goals.length);
-  assert.equal(state.tasks.length, before.tasks.length);
+  assert.equal(state.tasks.some((task) => task.goalId === secondId), false);
+  assert.equal(state.unscheduledGoalTasks.filter((task) => task.goalId === secondId).length, plan.tasks.length);
   assert.equal(state.tasks.find((t) => t.id === "outline").status, "done");
   for (const date of new Set(state.tasks.map((t) => t.date)))
     feasible(state, date);
@@ -251,6 +261,162 @@ test("Later goals activate alongside existing goals, survive reload/import, and 
   assert.deepEqual(undone.goals, before.goals);
   assert.deepEqual(undone.tasks, before.tasks);
 });
+test("First-step approval survives backup, books only one step and revalidates its time", () => {
+  const state = c.blank(today);
+  state.settings = {
+    ...state.settings,
+    useAvailableTime: true,
+    start: 1080,
+    end: 1260,
+  };
+  const suggested = c.suggestGoalTaskTime(
+    state,
+    plan.tasks[0].minutes,
+    today,
+    1096,
+  );
+  assert.deepEqual(suggested, { date: today, start: 1100 });
+  const options = { today, minute: 1096, projectStart: suggested };
+  const next = c.approvePlan(state, plan, options);
+  const restored = c.validateBackup(JSON.parse(JSON.stringify(next)), today);
+  const [first] = restored.tasks;
+  const [second] = restored.unscheduledGoalTasks;
+  assert.equal(restored.tasks.length, 1);
+  assert.equal(second.goalId, first.goalId);
+  assert.deepEqual(second.dependsOn, [first.id]);
+  assert.equal(c.plannedMinutesFor(restored, today), first.minutes);
+  const busy = c.createEvent(
+    state,
+    { ...suggested, title: "New commitment", minutes: 30 },
+    today,
+  );
+  assert.throws(() => c.approvePlan(busy, plan, options), /overlaps/);
+  assert.equal(busy.goals.length, 0);
+
+  assert.throws(
+    () =>
+      c.scheduleGoalTask(
+        restored,
+        second.id,
+        { date: today, start: 1080 },
+        today,
+        0,
+      ),
+    /prerequisites/,
+  );
+  const time = { date: first.date, start: first.start + first.minutes };
+  const booked = c.scheduleGoalTask(restored, second.id, time, today, 1096);
+  assert.equal(booked.unscheduledGoalTasks.length, 0);
+  assert.equal(booked.tasks.at(-1).id, second.id);
+  assert.deepEqual(booked.tasks.at(-1).dependsOn, [first.id]);
+  assert.throws(
+    () =>
+      c.editTask(
+        booked,
+        first.id,
+        {
+          ...time,
+          title: first.title,
+          minutes: first.minutes,
+        },
+        today,
+      ),
+    /Move the later steps first/,
+  );
+  assert.deepEqual(c.undoChange(booked).unscheduledGoalTasks, [second]);
+});
+
+test("A full seven days still lets an active goal be saved and edited without calendar blocks", () => {
+  const state = c.blank(today);
+  state.settings = {
+    ...state.settings,
+    useAvailableTime: true,
+    start: 1080,
+    end: 1260,
+  };
+  const busy = c.createEvent(
+    state,
+    {
+      date: today,
+      start: 1080,
+      minutes: 180,
+      repeat: "daily",
+      title: "Evening shift",
+    },
+    today,
+  );
+  assert.equal(c.suggestGoalTaskTime(busy, 15, today, 0), undefined);
+  const saved = c.approvePlan(busy, plan, { today, projectStart: null });
+  const goal = saved.goals[0];
+  const [first, second] = saved.unscheduledGoalTasks;
+  assert.equal(goal.status, "active");
+  assert.equal(
+    saved.tasks.some((task) => task.goalId === goal.id),
+    false,
+  );
+  const edited = c.editGoal(
+    saved,
+    goal.id,
+    {
+      name: goal.name,
+      kind: "project",
+      perWeek: null,
+      steps: [first, { ...second, title: "Review the outline" }],
+    },
+    today,
+  );
+  assert.equal(edited.unscheduledGoalTasks[1].title, "Review the outline");
+  assert.equal(c.catchUp(edited, c.addDays(today, 1), 0, true).recovery, null);
+  assert.equal(
+    c.deleteGoal(edited, goal.id, today).unscheduledGoalTasks.length,
+    0,
+  );
+});
+
+test("Completion offers one ready step and stale suggestions reserve no time", () => {
+  const state = c.blank(today);
+  state.settings = {
+    ...state.settings,
+    useAvailableTime: true,
+    start: 1080,
+    end: 1260,
+  };
+  const saved = c.approvePlan(
+    state,
+    {
+      ...plan,
+      tasks: [
+        ...plan.tasks,
+        { title: "Write a summary", minutes: 15, dependsOn: [1] },
+      ],
+    },
+    { today, minute: 1080, projectStart: { date: today, start: 1080 } },
+  );
+  const [first] = saved.tasks;
+  const done = c.completeTask(saved, first.id, today, 1101);
+  const [ready, blocked] = done.unscheduledGoalTasks;
+  assert.deepEqual(c.goalTaskSuggestion(done, ready, today, 1101), {
+    date: today,
+    start: 1105,
+  });
+  assert.equal(c.goalTaskSuggestion(done, ready, today, 1106), undefined);
+  assert.equal(blocked.suggestion, undefined);
+  assert.equal(c.plannedMinutesFor(done, today), first.minutes);
+  const reloaded = c.validateBackup(JSON.parse(JSON.stringify(done)), today);
+  assert.deepEqual(
+    c.goalTaskSuggestion(reloaded, ready, today, 1101),
+    ready.suggestion,
+  );
+  assert.throws(
+    () => c.scheduleGoalTask(done, ready.id, ready.suggestion, today, 1106),
+    /time that hasn’t passed/,
+  );
+  assert.equal(
+    c.reopenTask(done, first.id).unscheduledGoalTasks[0].suggestion,
+    undefined,
+  );
+});
+
 test("Backup validation rejects cycles, invalid recurrences and over-capacity schedules", () => {
   const state = c.seed(today);
   assert.doesNotThrow(() => c.validateBackup(state, today));

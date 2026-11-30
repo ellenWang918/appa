@@ -322,7 +322,7 @@ function parseEventGroup(text: string, today: string): EventInputParse {
 
   collect("allDay", /\ball[ -]day\b/gi, allDays, () => ({ value: true }));
   for (const [pattern, value] of [
-    [/\b(?:every day|daily)\b/gi, "daily"],
+    [/\b(?:every\s+(?:day|morning|afternoon|evening)|daily)\b/gi, "daily"],
     [/\b(?:every week|weekly)\b/gi, "weekly"],
     [
       /\b(?:every (?:fortnight|two weeks|2 weeks|other week)|fortnightly)\b/gi,
@@ -360,15 +360,12 @@ function parseEventGroup(text: string, today: string): EventInputParse {
   );
 
   // Ranges are collected first so a single time token owns both endpoints.
+  const dayPartTokens = [...dates, ...repeats].map(({ token }) => token);
   const dayParts = new Set(
-    dates.map(({ token }) => dateMeridiem(token.text)).filter(Boolean),
+    dayPartTokens.map(({ text }) => dateMeridiem(text)).filter(Boolean),
   );
   const defaultMeridiem =
     dayParts.size === 1 ? dayParts.values().next().value : undefined;
-  const dayPart = defaultMeridiem
-    ? dates.find(({ token }) => dateMeridiem(token.text) === defaultMeridiem)
-        ?.token
-    : undefined;
   const rangeEndWord = String.raw`${CLOCK_WORD}|\d{1,2}:\d?|\d{1,2}(?::\d{2})?\s*[ap]|(?=$)`;
   const rangePattern = new RegExp(
     `(?<!:)\\b((?:at|from)\\s+)?(${CLOCK_WORD})\\s*(?:[-–—]|\\b(?:to|until)\\b)\\s*(${rangeEndWord})(?![\\w:])`,
@@ -377,9 +374,13 @@ function parseEventGroup(text: string, today: string): EventInputParse {
   for (const match of text.matchAll(rangePattern)) {
     const span = token("time", match);
     const afterDayPart =
-      dayPart &&
-      dayPart.end <= span.start &&
-      !text.slice(dayPart.end, span.start).trim();
+      defaultMeridiem &&
+      dayPartTokens.some(
+        ({ end, text: raw }) =>
+          dateMeridiem(raw) &&
+          end <= span.start &&
+          !text.slice(end, span.start).trim(),
+      );
     if (
       !free(span) ||
       (!match[1] && !/[:a-z]/i.test(match[2] + match[3]) && !afterDayPart)
@@ -448,7 +449,7 @@ function parseEventGroup(text: string, today: string): EventInputParse {
         : { value: { start } };
     },
   );
-  const bareClockPrefix = dayPart
+  const bareClockPrefix = defaultMeridiem
     ? String.raw`(?:\b(?:at|from)\s+|(?<=\b(?:tonight|morning|afternoon|evening)\s+))`
     : String.raw`\b(?:at|from)\s+`;
   collect(
@@ -515,7 +516,7 @@ function parseEventGroup(text: string, today: string): EventInputParse {
     issues.push(
       "Join dates that share a time with ‘and’, or separate events with a semicolon.",
     );
-  if (times.length > 1)
+  if (times.length > 1 || (repeats.length && dayParts.size > 1))
     issues.push("Choose one start time, or a single start–end range.");
   if (durations.length > 1) issues.push("Choose one duration for this event.");
   const repeatValues = new Set<EventRepeatChoice>([
@@ -525,7 +526,9 @@ function parseEventGroup(text: string, today: string): EventInputParse {
   if (repeatValues.size > 1)
     issues.push("Choose one repeat interval for this event.");
   details.repeat = repeatValues.values().next().value ?? "none";
-  if (uniqueDates.length === 1) details.date = uniqueDates[0];
+  const scheduledDates =
+    details.repeat === "daily" && !dates.length ? [today] : uniqueDates;
+  if (scheduledDates.length === 1) details.date = scheduledDates[0];
   if (times.length === 1 && times[0].value)
     details.start = times[0].value.start;
   const rangeMinutes = times.length === 1 ? times[0].value?.minutes : undefined;
@@ -567,14 +570,14 @@ function parseEventGroup(text: string, today: string): EventInputParse {
     issues.push("Use an event name of no more than 180 characters.");
   const issue =
     issues[0] ??
-    (!uniqueDates.length
+    (!scheduledDates.length
       ? "Add a date, such as tomorrow or Friday."
       : details.start === undefined
         ? "Add a time, such as 2 pm, or say all day."
         : null);
   const events = issue
     ? []
-    : uniqueDates.map((date) => ({
+    : scheduledDates.map((date) => ({
         title: details.title!,
         date,
         start: details.start!,
@@ -614,10 +617,13 @@ export function parseEventInput(text: string, today: string): EventInputParse {
       for (const separator of segment.matchAll(/\s+and\s+/gi)) {
         const left = parseEventGroup(segment.slice(0, separator.index), today);
         const rightOffset = separator.index + separator[0].length;
+        const right = parseEventGroup(segment.slice(rightOffset), today);
         if (
           (left.event || left.events?.length) &&
-          parseEventGroup(segment.slice(rightOffset), today).tokens.some(
-            ({ kind }) => kind === "date",
+          right.tokens.some(
+            ({ kind }) =>
+              kind === "date" ||
+              (kind === "repeat" && right.details.repeat === "daily"),
           )
         ) {
           add(start, start + separator.index);

@@ -320,6 +320,29 @@ test("Shared choices remain intact for unchanged steps", () => {
   assert.deepEqual(next.tasks, state.tasks);
 });
 
+test("Project step order survives reload and Undo without rebooking pending work", () => {
+  const state = projectState();
+  const goal = state.goals[0];
+  const edit = editFor(state, goal.id);
+  const [first, second, third] = edit.steps;
+  edit.steps = [{ ...second, dependsOn: [] }, first, third];
+
+  const changed = c.editGoal(state, goal.id, edit, today);
+  const restored = c.validateBackup(JSON.parse(JSON.stringify(changed)), today);
+  assert.deepEqual(
+    c.goalStepsInOrder(restored.goals[0], restored.tasks).map(({ id }) => id),
+    [second.id, first.id, third.id],
+  );
+  assert.deepEqual(restored.tasks, state.tasks.map((task) =>
+    task.id === second.id ? { ...task, dependsOn: [] } : task
+  ));
+  assert.deepEqual(c.undoChange(changed).goals, state.goals);
+  assert.deepEqual(c.removeGoalStep(changed, first.id, today).goals[0].stepOrder, [
+    second.id,
+    third.id,
+  ]);
+});
+
 test("Removing a selected shared step rejects an overlapping reservation atomically", () => {
   const state = c.blank(today);
   state.goals = ["short", "long", "other"].map((id) => ({

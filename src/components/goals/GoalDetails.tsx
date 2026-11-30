@@ -8,7 +8,7 @@ import { Clock } from "@phosphor-icons/react";
 import { Dialog, Dot } from "../ui/Primitives";
 import * as cal from "../../calendar";
 import { GoalEditor } from "./GoalEditor";
-import { GoalStepCheckbox } from "./GoalStepCheckbox";
+import { CalendarTaskCompletionCheckbox } from "../ui/TaskCompletionCheckbox";
 
 export function GoalDetails({
   goal,
@@ -42,6 +42,9 @@ export function GoalDetails({
     (task) =>
       task.goalId === goal.id && ["done", "pending"].includes(task.status),
   );
+  const unscheduled = state.unscheduledGoalTasks?.filter((task) => task.goalId === goal.id) ?? [];
+  const steps = cal.goalStepsInOrder(goal, [...tasks, ...unscheduled]);
+  const stepCount = steps.length;
   const history = state.tasks.filter(
     (task) =>
       task.goalId === goal.id &&
@@ -77,7 +80,7 @@ export function GoalDetails({
         <p className="muted">
           {tasks.filter((task) => task.status === "done").length}{" "}
           {t("steps completed ·")}{" "}
-          {tasks.filter((task) => task.status === "pending").length}{" "}
+          {tasks.filter((task) => task.status === "pending").length + unscheduled.length}{" "}
           {t("pending")}
         </p>
         {goal.status === "active" && (
@@ -104,12 +107,12 @@ export function GoalDetails({
             onConfirm={onDelete}
           />
         )}
-        {goal.status === "later" && tasks.length > 0 && (
+        {goal.status === "later" && stepCount > 0 && (
           <div className="capacity-box goal-activation">
             <p className="small muted">
-              {t(
-                "Add this saved goal to your calendar alongside your other active goals. Steps follow your goal settings.",
-              )}
+              {goal.recurrence
+                ? t("Add this saved goal to your calendar alongside your other active goals. Steps follow your goal settings.")
+                : t("Find the steps in your To do list after activating this goal.")}
             </p>
             <button
               className="primary full"
@@ -130,12 +133,12 @@ export function GoalDetails({
             )}
           </div>
         )}
-        {tasks.length ? (
-          <ul className="goal-task-list">
-            {tasks.slice(0, visibleSteps).map((task) => (
+        {stepCount ? (
+          <ul className="goal-task-list" data-goal-color={goal.color}>
+            {steps.slice(0, visibleSteps).map((task) => (
               <li key={task.id}>
-                {goal.status === "active" ? (
-                  <GoalStepCheckbox
+                {"date" in task && goal.status === "active" ? (
+                  <CalendarTaskCompletionCheckbox
                     state={state}
                     task={task}
                     today={today}
@@ -148,9 +151,11 @@ export function GoalDetails({
                   {task.title}
                   <small>
                     {task.minutes} {t("min")}
-                    {goal.status === "active"
-                      ? ` · ${cal.dateLabel(task.date, { day: "numeric", month: "short" })}`
-                      : ""}
+                    {"date" in task
+                      ? goal.status === "active"
+                        ? ` · ${cal.dateLabel(task.date, { day: "numeric", month: "short" })}`
+                        : ""
+                      : ` · ${t("Unscheduled")}`}
                   </small>
                 </span>
               </li>
@@ -161,13 +166,13 @@ export function GoalDetails({
             {t("This goal has no steps yet. Plan it when you’re ready.")}
           </p>
         )}
-        {tasks.length > visibleSteps && (
+        {stepCount > visibleSteps && (
           <button
             className="text-button"
             onClick={() => setVisibleSteps((count) => count + 15)}
           >
             {t("Show more steps ({count} remaining)", {
-              count: tasks.length - visibleSteps,
+              count: stepCount - visibleSteps,
             })}
           </button>
         )}
