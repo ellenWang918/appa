@@ -34,7 +34,7 @@ async function click(selector) {
   await run(`document.querySelector(${JSON.stringify(selector)}).click()`);
 }
 async function button(text, root = "document") {
-  const expression = `[...${root}.querySelectorAll('button')].find(button => button.textContent.trim() === ${JSON.stringify(text)})`;
+  const expression = `[...((${root})?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === ${JSON.stringify(text)})`;
   await waitFor(`!!(${expression}) && !(${expression}).disabled`, text);
   await run(`(${expression}).click()`);
 }
