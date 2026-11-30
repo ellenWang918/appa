@@ -531,6 +531,110 @@ test("SQLite calendar APIs require the private session and CSRF and preserve mig
   assert.deepEqual(restored.state.tasks, legacy.tasks);
 });
 
+test("Both AI entry points lead with appa’s response rule and handle goal clarification", async (t) => {
+  const intention = "Help me build a portfolio";
+  const question = "Which type of role should your portfolio target?";
+  const clarification = {
+    goalName: "Build a portfolio",
+    kind: "project",
+    perWeek: null,
+    clarification: question,
+    tasks: [],
+  };
+  const session = await signedSession(t, null, { assistantIntent: clarification });
+  assert.equal((await session.finish()).status, 200);
+
+  const planner = await session.api("plan", { intention });
+  assert.equal(planner.status, 200);
+  assert.deepEqual((await planner.json()).plan, clarification);
+  const [responseRule, goalRules] =
+    session.assistantRequests[0].instructions.split("\n\n");
+  assert.match(responseRule, /^Appa helps people start/);
+  assert.match(responseRule, /next doable action/);
+  assert.match(responseRule, /curious one-eyed cloud monster/);
+  assert.match(responseRule, /do a small piece of the work with them/);
+  assert.match(responseRule, /Ground encouragement in something the user actually did or shared/);
+  assert.match(responseRule, /For information requests, lead with the direct answer/);
+  assert.match(goalRules, /takes about 5 minutes/);
+
+  const today = c.localDate("Australia/Brisbane");
+  const initial = await session.api("calendar/bootstrap", {
+    scope: "main",
+    legacy: c.blank(today),
+  });
+  assert.equal(initial.status, 200);
+  session.setAssistantIntent(assistantIntent("goal", { plan: clarification }));
+  const composer = await session.api("assistant", {
+    scope: "main",
+    message: intention,
+    messages: [],
+  });
+  assert.equal(composer.status, 200);
+  const reply = await composer.json();
+  assert.equal(reply.kind, "clarify");
+  assert.equal(reply.message, question);
+  assert.equal(reply.plan, undefined);
+  const composerInstructions = session.assistantRequests[1].instructions;
+  assert.ok(composerInstructions.startsWith(responseRule));
+  assert.ok(composerInstructions.includes(goalRules));
+});
+
+test("Composer support can revise a draft in conversation without a calendar change", async (t) => {
+  const intention = "I told a client I'd send a design update yesterday.";
+  const revised =
+    "Hi Sam, customers can now see what each package includes before choosing a date. I'm still refining the mobile layout.";
+  const draft = revised + " I'll send a preview tomorrow.";
+  const session = await signedSession(t, null, {
+    assistantIntent: assistantIntent("support", { message: draft }),
+  });
+  assert.equal((await session.finish()).status, 200);
+  const initial = await (
+    await session.api("calendar/bootstrap", {
+      scope: "main",
+      legacy: c.blank(c.localDate("Australia/Brisbane")),
+    })
+  ).json();
+  const firstReply = await session.api("assistant", {
+    scope: "main",
+    message: intention,
+    messages: [],
+  });
+  assert.equal(firstReply.status, 200);
+  assert.deepEqual(await firstReply.json(), {
+    kind: "support",
+    message: draft,
+    references: [],
+  });
+  const firstRequest = session.assistantRequests[0];
+  assert.ok(
+    firstRequest.text.format.schema.properties.kind.enum.includes("support"),
+  );
+  assert.match(
+    firstRequest.instructions,
+    /leave dates, promises and other unconfirmed details open/,
+  );
+
+  session.setAssistantIntent(assistantIntent("support", { message: revised }));
+  const followup = await session.api("assistant", {
+    scope: "main",
+    message: "Leave the timing open.",
+    messages: [
+      { role: "user", text: intention },
+      { role: "assistant", text: draft },
+    ],
+  });
+  assert.equal(followup.status, 200);
+  assert.equal((await followup.json()).message, revised);
+  assert.deepEqual(session.assistantRequests[1].input[1], {
+    role: "assistant",
+    content: draft,
+  });
+  const saved = await (
+    await session.api("calendar/load", { scope: "main" })
+  ).json();
+  assert.equal(saved.storageVersion, initial.storageVersion);
+});
+
 test("To do chat APIs require explicit review/application and update the persisted list with Undo", async (t) => {
   const today = c.localDate("Australia/Brisbane");
   const todoRequest = (action, patch = {}) => ({

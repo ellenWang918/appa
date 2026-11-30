@@ -47,7 +47,7 @@ export function validateIntent(
     );
   const intent = input as AssistantIntent;
   if (
-    !["clarify", "goal", "event", "search", "reschedule", "todo"].includes(
+    !["support", "clarify", "goal", "event", "search", "reschedule", "todo"].includes(
       intent.kind,
     ) ||
     typeof intent.message !== "string" ||

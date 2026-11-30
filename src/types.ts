@@ -330,7 +330,7 @@ export interface CalendarQuery {
   completedOnly: boolean;
 }
 export interface AssistantIntent {
-  kind: "clarify" | "goal" | "event" | "search" | "reschedule" | "todo";
+  kind: "support" | "clarify" | "goal" | "event" | "search" | "reschedule" | "todo";
   message: string;
   query: CalendarQuery;
   plan: Plan | null;
@@ -340,6 +340,7 @@ export interface AssistantIntent {
 }
 export interface AssistantResult {
   kind:
+    | "support"
     | "clarify"
     | "goal"
     | "event"

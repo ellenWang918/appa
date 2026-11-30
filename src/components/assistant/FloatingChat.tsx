@@ -64,8 +64,9 @@ export function FloatingChat({
   const composerHintId = useId();
   const [composerError, setComposerError] = useState("");
   const today = localDate(state.settings.timezone);
-  const awaitingClarification = active && result?.kind === "clarify";
-  const inputEvent = parseChatComposerInput(input, today, awaitingClarification);
+  const continuingChat =
+    active && (result?.kind === "clarify" || result?.kind === "support");
+  const inputEvent = parseChatComposerInput(input, today, continuingChat);
   const { event } = inputEvent;
   const events = inputEvent.events ?? (event ? [event] : []);
   useEffect(() => {
@@ -580,7 +581,7 @@ export function FloatingChat({
             setInput(text);
             setComposerError("");
             if (
-              !awaitingClarification &&
+              !continuingChat &&
               parseChatComposerInput(text, today, false).candidate
             )
               setActive(false);

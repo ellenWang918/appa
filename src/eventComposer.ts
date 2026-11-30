@@ -183,7 +183,11 @@ function parseEventGroup(text: string, today: string): EventInputParse {
     ) ||
     /^(?:schedule|book|add|put|make)\s+(?:it|this|that|them)\b/i.test(body) ||
     /^(?:add|create)\s+(?:a |an |the )?goal\b/i.test(body) ||
-    (!create && /[?？]/.test(text))
+    (!create &&
+      (/[?？]/.test(text) ||
+        /^i(?:\s+(?:told|promised|keep putting off|got stuck|(?:still )?didn['’]t)|['’]ve been putting off|['’]m (?:stuck|overwhelmed))\b/i.test(
+          body,
+        )))
   )
     return empty();
 

@@ -16,7 +16,7 @@ export function assistantSchema(plan: object) {
     properties: {
       kind: {
         type: "string",
-        enum: ["clarify", "goal", "event", "search", "reschedule", "todo"],
+        enum: ["support", "clarify", "goal", "event", "search", "reschedule", "todo"],
       },
       message: { type: "string" },
       query: {

@@ -25,6 +25,27 @@ test("Scheduling details answer an open chat question while named events can sti
   assert.equal(named.event.repeat, "weekly");
 });
 
+test("Support messages with dates stay in chat while explicit events can still be added", () => {
+  const today = "2026-11-30";
+  const initial =
+    "I told a client I'd send them a design update yesterday. I didn't. I've opened the file three times today.";
+  const followup =
+    "I still didn't send it. I think I got stuck on the idea of promising tomorrow.";
+  assert.equal(parseChatComposerInput(initial, today, false).candidate, false);
+  assert.equal(parseChatComposerInput(followup, today, true).candidate, false);
+  assert.equal(
+    parseChatComposerInput("Tomorrow at 9 am", today, true).candidate,
+    false,
+  );
+  const scheduled = parseChatComposerInput(
+    "Schedule a design review tomorrow at 9 am",
+    today,
+    true,
+  );
+  assert.equal(scheduled.event.title, "a design review");
+  assert.equal(scheduled.event.start, 9 * 60);
+});
+
 test("Calendar chat retains the first request, recent clarification and the actual editable proposal for follow-ups", () => {
   const messages = [{ role: "user", text: "Run five kilometres" }];
   for (let index = 0; index < 12; index++)
