@@ -484,7 +484,7 @@ app.whenReady().then(async () => {
     await run(`document.querySelector(${JSON.stringify(composer)}).focus()`);
     window.webContents.sendInputEvent({type:'keyDown',keyCode:'Enter'});
     window.webContents.sendInputEvent({type:'keyUp',keyCode:'Enter'});
-    await waitFor(`document.querySelector('.composer-text').dataset.empty === 'true'`);
+    await waitFor(`document.querySelector('.composer-text').textContent === ''`);
     await durable();
     let direct = (await stored()).state.tasks.find(task => task.title === 'Review launch notes');
     assert.ok(direct);
