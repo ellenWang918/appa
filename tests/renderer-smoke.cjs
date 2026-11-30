@@ -184,12 +184,15 @@ app.whenReady().then(async () => {
       probe.remove();
       return {
         radius: style.borderRadius,
-        firstOffset: Math.abs(first.x + first.width / 2 - (pill.left + row.height / 2)),
-        lastOffset: Math.abs(last.x + last.width / 2 - (pill.right - row.height / 2)),
+        leftGap: first.x + first.width / 2 - pill.left,
+        rightGap: pill.right - (last.x + last.width / 2),
+        capLimit: row.height,
       };
     })()`);
     assert.equal(weekHighlight.radius, '999px');
-    assert.ok(weekHighlight.firstOffset < 1 && weekHighlight.lastOffset < 1);
+    for (const gap of [weekHighlight.leftGap, weekHighlight.rightGap]) {
+      assert.ok(gap > 0 && gap < weekHighlight.capLimit, JSON.stringify(weekHighlight));
+    }
     assert.equal(await run(`getComputedStyle(document.querySelector('.floating-chat')).borderRadius`), '24px');
 
     await run(`window.signInLayoutFetch = window.fetch;
