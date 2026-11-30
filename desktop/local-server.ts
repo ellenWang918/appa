@@ -12,6 +12,7 @@ const types: Record<string, string> = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".png": "image/png",
+  ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
 };
 const csp =
