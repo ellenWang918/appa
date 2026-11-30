@@ -289,8 +289,8 @@ app.whenReady().then(async () => {
     await click(`.timeline-event[data-task-id="${event.id}"] .calendar-event`);
     await click('.task-card [aria-label="Event options"]');
     await waitFor(`document.activeElement?.textContent.includes('Copy')`);
-    assert.equal(await run(`document.querySelectorAll('.event-card-menu [role="menuitem"]').length`), 4);
-    await click('.event-card-menu [role="menuitem"]:nth-child(2)');
+    assert.equal(await run(`document.querySelectorAll('.event-card-menu [role="menuitem"]').length`), 5);
+    await click('.event-card-menu [aria-keyshortcuts="Control+D Meta+D"]');
     await waitFor(`document.querySelector('.event-creator input[name="title"]')?.value === 'Renderer appointment'`);
     await button("Cancel", "document.querySelector('.event-creator')");
     await waitFor(`!document.querySelector('.event-creator')`);
