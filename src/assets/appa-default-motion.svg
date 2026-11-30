@@ -12,7 +12,7 @@
     .thought-dot { animation-name: thought-dot-pulse; animation-timing-function: step-end; }
     .open-eye { animation-name: blink-aperture; }
     .closed-eye { animation-name: blink-line; animation-timing-function: linear; }
-    .solid-pupil { animation-name: blink-pupil-settle; animation-timing-function: ease-out; }
+    .solid-pupil { animation-name: default-pupil; animation-timing-function: linear; }
 
     @keyframes cloud-lift {
       0% { transform: translateY(0.000000px); }
@@ -185,11 +185,23 @@
       100% { opacity: 0; }
     }
 
-    @keyframes blink-pupil-settle {
+    @keyframes default-pupil {
       0% { transform: translate(0, 0); }
       2.7777777777777777% { transform: translate(0, 0); }
-      4.320987654320987% { transform: translate(-8px, 2px); }
-      7.4074074074074066% { transform: translate(0, 0); }
+      4.320987654320987% { transform: translate(-8px, 2px); animation-timing-function: ease-out; }
+      8.641975308641975% { transform: translate(0, 0); animation-timing-function: ease-in; }
+      13.88888888888889% { transform: translate(-7px, -1px); }
+      18.209876543209877% { transform: translate(-16px, 0); animation-timing-function: ease-out; }
+      21.296296296296298% { transform: translate(-19px, 1px); }
+      23.30246913580247% { transform: translate(-19px, 1px); animation-timing-function: ease-in; }
+      27.160493827160494% { transform: translate(-14px, 7px); }
+      31.790123456790127% { transform: translate(-4px, 12px); }
+      36.41975308641975% { transform: translate(7px, 16px); animation-timing-function: ease-out; }
+      39.50617283950617% { transform: translate(11px, 17px); }
+      41.358024691358025% { transform: translate(11px, 17px); animation-timing-function: ease-in; }
+      45.06172839506173% { transform: translate(10px, 9px); }
+      49.074074074074076% { transform: translate(6px, 3px); animation-timing-function: ease-out; }
+      53.39506172839506% { transform: translate(0, 0); }
       100% { transform: translate(0, 0); }
     }
   </style>
